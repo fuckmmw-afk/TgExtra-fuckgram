@@ -4,6 +4,38 @@ bool shouldFixFilePicker() {
 	return [[NSUserDefaults standardUserDefaults] boolForKey:FILE_PICKER_FIX_KEY];
 }
 
+static NSURL *TGExtraMaterializePickedURL(NSURL *url, NSString *directory) {
+    if (![url isKindOfClass:[NSURL class]]) return nil;
+    BOOL scoped = [url startAccessingSecurityScopedResource];
+    NSFileManager *manager = [NSFileManager defaultManager];
+    NSError *directoryError = nil;
+    if (![manager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:&directoryError] &&
+        ![manager fileExistsAtPath:directory]) {
+        if (scoped) [url stopAccessingSecurityScopedResource];
+        customLog2(@"File picker cache directory failed: %@", directoryError);
+        return nil;
+    }
+    NSString *name = url.lastPathComponent.length ? url.lastPathComponent : [[NSUUID UUID].UUIDString stringByAppendingPathExtension:@"dat"];
+    NSString *destinationPath = [directory stringByAppendingPathComponent:name];
+    // A provider may return the same filename more than once.
+    if ([manager fileExistsAtPath:destinationPath]) {
+        NSString *stem = [name stringByDeletingPathExtension];
+        NSString *ext = [name pathExtension];
+        NSString *suffix = [[NSUUID UUID] UUIDString];
+        name = ext.length ? [NSString stringWithFormat:@"%@-%@.%@", stem, suffix, ext] : [NSString stringWithFormat:@"%@-%@", stem, suffix];
+        destinationPath = [directory stringByAppendingPathComponent:name];
+    }
+    NSURL *destinationURL = [NSURL fileURLWithPath:destinationPath];
+    NSError *copyError = nil;
+    BOOL copied = [manager copyItemAtURL:url toURL:destinationURL error:&copyError];
+    if (scoped) [url stopAccessingSecurityScopedResource];
+    if (!copied) {
+        customLog2(@"File picker materialize failed source=%@ error=%@", url, copyError);
+        return nil;
+    }
+    return destinationURL;
+}
+
 %hook LegacyMediaPickerDocumentViewController 
 
 - (id)initForOpeningContentTypes:(id)types  asCopy:(BOOL)copy {
@@ -27,70 +59,39 @@ bool shouldFixFilePicker() {
 %hook LegacyMediaPickerUIICloudFileController
 
 - (void)documentPicker:(id)picker didPickDocumentAtURL:(NSURL *)docUrl {
-	
-	if (!shouldFixFilePicker()) {
-		%orig;
-		return;
-	}
-		
-    if (!docUrl) return;
-    
-    NSURL *url = docUrl;
-    
-    NSString *customFolderName = [NSString stringWithFormat:@"choco-%@", [[NSUUID UUID] UUIDString]];
-	NSString *uglyHackPath = [NSTemporaryDirectory() stringByAppendingPathComponent:FILE_PICKER_PATH];
-	NSString *ourPath = [uglyHackPath stringByAppendingPathComponent:customFolderName];
-		
-    
-    NSFileManager *manager = [NSFileManager defaultManager];
-    if (![manager fileExistsAtPath:ourPath]) {
-        [manager createDirectoryAtPath:ourPath
-           withIntermediateDirectories:YES
-                            attributes:nil
-                                 error:nil];
+    if (!shouldFixFilePicker()) {
+        %orig;
+        return;
     }
-    
-    NSString *fileName = [url lastPathComponent];
-    NSString *destinationPath = [ourPath stringByAppendingPathComponent:fileName];
-    NSURL *destinationURL = [NSURL fileURLWithPath:destinationPath];
-    
-    [manager moveItemAtURL:url toURL:destinationURL error:nil];
-    
-    %orig(picker, destinationURL);
+    if (!docUrl) {
+        %orig;
+        return;
+    }
+    NSString *directory = [[NSTemporaryDirectory() stringByAppendingPathComponent:FILE_PICKER_PATH]
+        stringByAppendingPathComponent:[NSString stringWithFormat:@"choco-%@", NSUUID.UUID.UUIDString]];
+    NSURL *materialized = TGExtraMaterializePickedURL(docUrl, directory);
+    docUrl = materialized ?: docUrl;
+    %orig;
 }
 
 - (void)documentPicker:(id)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-	if (!shouldFixFilePicker()) {
-		%orig;
-		return;
-	}
-	
-    NSMutableArray *newURLs = [NSMutableArray array];
-	
-    if (urls.count > 0) {
-        NSString *customFolderName = [NSString stringWithFormat:@"choco-%@", [[NSUUID UUID] UUIDString]];
-        NSString *uglyHackPath = [NSTemporaryDirectory() stringByAppendingPathComponent:FILE_PICKER_PATH];
-		NSString *ourPath = [uglyHackPath stringByAppendingPathComponent:customFolderName];
-        
-        NSFileManager *manager = [NSFileManager defaultManager];
-        if (![manager fileExistsAtPath:ourPath]) {
-            [manager createDirectoryAtPath:ourPath
-               withIntermediateDirectories:YES
-                                attributes:nil
-                                     error:nil];
-        }
-
-        for (NSURL *url in urls) {
-            NSString *fileName = [url lastPathComponent];
-            NSString *destinationPath = [ourPath stringByAppendingPathComponent:fileName];
-            NSURL *destinationURL = [NSURL fileURLWithPath:destinationPath];
-			
-            [manager moveItemAtURL:url toURL:destinationURL error:nil];
-            [newURLs addObject:destinationURL];
-        }
+    if (!shouldFixFilePicker()) {
+        %orig;
+        return;
     }
-	
-    %orig(picker, newURLs);
+    if (!urls.count) {
+        %orig;
+        return;
+    }
+    NSString *directory = [[NSTemporaryDirectory() stringByAppendingPathComponent:FILE_PICKER_PATH]
+        stringByAppendingPathComponent:[NSString stringWithFormat:@"choco-%@", NSUUID.UUID.UUIDString]];
+    NSMutableArray<NSURL *> *materialized = [NSMutableArray arrayWithCapacity:urls.count];
+    for (NSURL *url in urls) {
+        NSURL *copy = TGExtraMaterializePickedURL(url, directory);
+        [materialized addObject:copy ?: url];
+    }
+    urls = materialized;
+    %orig;
 }
 
 %end

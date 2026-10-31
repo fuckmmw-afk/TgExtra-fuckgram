@@ -1,11 +1,15 @@
 #import "Headers.h"
+#include <math.h>
 #import <objc/runtime.h>
 #import <CoreLocation/CoreLocation.h>
 #import<MapKit/MapKit.h>
 
+static BOOL TGExtraHasSavedCoordinate(NSUserDefaults *defaults) {
+    return [defaults objectForKey:FAKE_LATITUDE_KEY] != nil && [defaults objectForKey:FAKE_LONGITUDE_KEY] != nil;
+}
+
 bool shouldFakeLocation() {
-	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-	return [defaults boolForKey:FAKE_LOCATION_ENABLED_KEY];
+    return [[NSUserDefaults standardUserDefaults] boolForKey:FAKE_LOCATION_ENABLED_KEY];
 }
 
 @interface TGExtraFakeLocationManager : NSObject
@@ -64,9 +68,7 @@ bool shouldFakeLocation() {
 	CGFloat savedLongitude = [defaults floatForKey:FAKE_LONGITUDE_KEY];
 	CGFloat savedLatitude = [defaults floatForKey:FAKE_LATITUDE_KEY];
 	
-	if (!savedLongitude || !savedLatitude) {
-		return;
-	}
+    if (!TGExtraHasSavedCoordinate(defaults) || !isfinite(savedLongitude) || !isfinite(savedLatitude)) return;
 	
 	CLLocation *fakeLocation = [[CLLocation alloc] initWithLatitude:savedLatitude longitude:savedLongitude];
 	NSArray *fakeLocations = @[fakeLocation];
@@ -105,7 +107,7 @@ bool shouldFakeLocation() {
 		CGFloat savedLongitude = [defaults floatForKey:FAKE_LONGITUDE_KEY];
         CGFloat savedLatitude = [defaults floatForKey:FAKE_LATITUDE_KEY];
         
-		if (savedLongitude && savedLatitude) {
+        if (TGExtraHasSavedCoordinate(defaults) && isfinite(savedLongitude) && isfinite(savedLatitude)) {
             CLLocation *fakeLocation = [[CLLocation alloc] initWithLatitude:savedLatitude longitude:savedLongitude];
             NSArray *fakeLocations = @[fakeLocation];
 			%orig(manager, fakeLocations);
@@ -127,7 +129,7 @@ bool shouldFakeLocation() {
 		CGFloat savedLongitude = [defaults floatForKey:FAKE_LONGITUDE_KEY];
         CGFloat savedLatitude = [defaults floatForKey:FAKE_LATITUDE_KEY];
         
-		if (savedLongitude && savedLatitude) {
+        if (TGExtraHasSavedCoordinate(defaults) && isfinite(savedLongitude) && isfinite(savedLatitude)) {
             CLLocation *fakeLocation = [[CLLocation alloc] initWithLatitude:savedLatitude longitude:savedLongitude];
             NSArray *fakeLocations = @[fakeLocation];
 			%orig(manager, fakeLocations);

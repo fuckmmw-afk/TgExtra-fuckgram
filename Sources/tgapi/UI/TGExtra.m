@@ -2,6 +2,8 @@
 #import <Foundation/Foundation.h>
 #import "Icons.h"
 #import "Headers.h"
+#import "TGExtraFeatures.h"
+#import "FuckgramHeaderImage.h"
 
 #define TGLoc(key) [TGExtraLocalization localizedStringForKey:(key)]
 
@@ -14,10 +16,12 @@
 
 - (void)viewDidLoad {
 
+	[super viewDidLoad];
 	[self setupTableView];
 	[self setupIconAsHeader];
 	[self setupApplyButton];
-	self.title = @"TGExtra";
+	self.title = @"Fuckgram";
+	self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 
 	[[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(didChangeLanguage)
@@ -60,7 +64,7 @@
 
     // Logo Image
 	//NSString *imagePath = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"Choco.png"];
-	NSData *imageData = [[NSData alloc] initWithBase64EncodedString:CHOCOPNG options:NSDataBase64DecodingIgnoreUnknownCharacters];
+	NSData *imageData = [[NSData alloc] initWithBase64EncodedString:TGExtraFuckgramHeaderJPEG options:NSDataBase64DecodingIgnoreUnknownCharacters];
     UIImageView *iconView = [[UIImageView alloc] initWithImage:[UIImage imageWithData:imageData]];
     iconView.translatesAutoresizingMaskIntoConstraints = NO;
     iconView.layer.cornerRadius = 100 / 4;
@@ -139,10 +143,11 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
     FAKE_LOCATION = 4,
     LANGUAGE = 5,
 	CREDITS = 6,
+    EXTENSIONS = 7,
 };
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 7;
+    return 8;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
@@ -161,6 +166,8 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 		   return 1;
 		case CREDITS:
 		   return 2;
+        case EXTENSIONS:
+           return 2;
 		default:
 		   return 0;
 	}
@@ -184,6 +191,8 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 		   return TGLoc(@"LANGUAGE_SECTION_HEADER");
 		case CREDITS:
 		   return TGLoc(@"CREDITS_SECTION_HEADER");
+        case EXTENSIONS:
+           return @"Fuckgram extensions";
 		default:
 		   return nil;
 	}
@@ -265,7 +274,7 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 		}
 		else if (indexPath.row == 12) {
 			cell.textLabel.text = TGLoc(@"DISABLE_UPLOADING_ROUND_VIDEO_STATUS_TITLE");
-			cell.detailTextLabel.text = TGLoc(@"DISABLE_UPLOADING_ROUND_VIDEO_STATUS_TITLE");
+			cell.detailTextLabel.text = TGLoc(@"DISABLE_UPLOADING_ROUND_VIDEO_STATUS_SUBTITLE");
 		}
 		else if (indexPath.row == 13) {
 			cell.textLabel.text = TGLoc(@"DISABLE_SPEAKING_IN_GROUP_CALL_STATUS_TITLE");
@@ -291,6 +300,7 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 
 		NSString *switchKey = [self switchKeyForIndexPath:indexPath];
 		toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
+		[toggle removeTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
 		[toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
 		toggle.tag = 1000 + (indexPath.section *1000) + indexPath.row;
 		cell.accessoryView = toggle;
@@ -320,6 +330,7 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 
 		NSString *switchKey = [self switchKeyForIndexPath:indexPath];
 		toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
+		[toggle removeTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
 		[toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
 		toggle.tag = 1000 + (indexPath.section *1000) + indexPath.row;
 		cell.accessoryView = toggle;
@@ -348,6 +359,7 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 
 		NSString *switchKey = [self switchKeyForIndexPath:indexPath];
 		toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
+		[toggle removeTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
 		[toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
 		toggle.tag = 1000 + (indexPath.section *1000) + indexPath.row;
 		cell.accessoryView = toggle;
@@ -373,7 +385,8 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 
 			NSString *switchKey = [self switchKeyForIndexPath:indexPath];
 			toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
-			[toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
+			[toggle removeTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
+		[toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
 			toggle.tag = 1000 + (indexPath.section *1000) + indexPath.row;
 			cell.accessoryView = toggle;
 
@@ -435,7 +448,8 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 
 			NSString *switchKey = [self switchKeyForIndexPath:indexPath];
 			toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
-			[toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
+			[toggle removeTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
+		[toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
 			toggle.tag = 1000 + (indexPath.section *1000) + indexPath.row;
 			cell.accessoryView = toggle;
 		}
@@ -451,7 +465,7 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 			CGFloat savedLongitude = [defaults floatForKey:FAKE_LONGITUDE_KEY];
 			CGFloat savedLatitude = [defaults floatForKey:FAKE_LATITUDE_KEY];
 
-			NSString *savedCord = savedCord = [NSString stringWithFormat:@"lon :%f\nlat :%f", savedLongitude ? : 0, savedLatitude ? : 0];
+			NSString *savedCord = [NSString stringWithFormat:@"lon :%f\nlat :%f", savedLongitude, savedLatitude];
 
 			cell.textLabel.numberOfLines = 0;
 			cell.detailTextLabel.text = savedCord;
@@ -503,6 +517,28 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 		cell.detailTextLabel.numberOfLines = 0;
 		return cell;
 	}
+
+
+    if (indexPath.section == EXTENSIONS) {
+        cell = [self switchCellFromTableView:tableView];
+        cell.imageView.image = nil;
+        NSArray *titles = @[@"Reaction glow", @"Allow explicit content"];
+        NSArray *details = @[@"Adds a color halo around reaction icons.",
+            @"Removes the explicit content gate when enabled."];
+        cell.textLabel.text = titles[indexPath.row];
+        cell.detailTextLabel.text = details[indexPath.row];
+        UISwitch *toggle = (UISwitch *)cell.accessoryView;
+        if (![toggle isKindOfClass:[UISwitch class]]) toggle = [[UISwitch alloc] init];
+        NSString *key = [self switchKeyForIndexPath:indexPath];
+        toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:key];
+        [toggle removeTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
+        [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
+        toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
+        cell.accessoryView = toggle;
+        cell.textLabel.numberOfLines = 0;
+        cell.detailTextLabel.numberOfLines = 0;
+        return cell;
+    }
 
     return cell;
 }
@@ -603,6 +639,12 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
         case 4:
             switch (indexPath.row) {
                 case 0: return FAKE_LOCATION_ENABLED_KEY;
+                default: return nil;
+            }
+        case EXTENSIONS:
+            switch (indexPath.row) {
+                case 0: return TGExtraReactionGlowKey;
+                case 1: return @"TGExtraAllowExplicitContent";
                 default: return nil;
             }
         default:
@@ -706,7 +748,7 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self name:@"LanguageChangedNotification" object:nil];
 
-	[[NSNotificationCenter defaultCenter] removeObserver:self name:@"TGExtralocationChanged" object:nil];
+	[[NSNotificationCenter defaultCenter] removeObserver:self name:@"TGExtraLocationChanged" object:nil];
 
 }
 

@@ -48,7 +48,7 @@
 #define kDisableMessageReadReceipt @"disableMessageReadReceipt"
 #define kDisableStoriesReadReceipt @"disableStoriesReadReceipt"
 
-#define kDisableAllAds @"disableOnlineStatus"
+#define kDisableAllAds @"disableAllAds"
 #define kDisableForwardRestriction @"disableForwardRestriction"
 
 #define FAKE_LOCATION_ENABLED_KEY @"TGExtraFakeLocation"

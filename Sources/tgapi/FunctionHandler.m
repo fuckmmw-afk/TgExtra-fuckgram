@@ -12,75 +12,59 @@ NSData *boolFalse() {
 
 // Handlers
 void handleOnlineStatus(MTRequest *request, NSData *payload) {
-	
-	NSData *isOfflineData = [payload subdataWithRange:NSMakeRange(payload.length - 4, 4)];
-	uint32_t isOffline = 0;
-	[isOfflineData getBytes:&isOffline length:4];
-	
-	if (isOffline == 3162085175) { // Online (BOOL false)
-		if ([[NSUserDefaults standardUserDefaults] boolForKey:kDisableOnlineStatus]) {
-			request.fakeData = boolTrue();
-		}
-	}
-	
+    if (!request || payload.length < sizeof(uint32_t)) return;
+    uint32_t isOffline = 0;
+    [payload getBytes:&isOffline range:NSMakeRange(payload.length - sizeof(isOffline), sizeof(isOffline))];
+    if (isOffline == 3162085175U && [[NSUserDefaults standardUserDefaults] boolForKey:kDisableOnlineStatus]) {
+        request.fakeData = boolTrue();
+    }
 }
 
-void read_Input_Peer(NSData *data, int *offset) {
-	#define InputPeerEmpty 2134579434
-	#define InputPeerSelf 2107670217
-	#define InputPeerChat 900291769
-	#define InputPeerUser -571955892
-	#define InputPeerChannel 666680316
-	#define InputPeerUserFromChannel -1468331492
-	#define InputPeerChannelFromMessage -1121318848
-	
-	int32_t peerConstructorID = 0;
-	[data getBytes:&peerConstructorID range:NSMakeRange(*offset, 4)];
-	*offset += 4;
-	
-	switch (peerConstructorID) {
-		case InputPeerEmpty:
-		    return;
-		case InputPeerSelf:
-		    return;
-		case InputPeerChat:
-		    *offset += 8;
-			return;
-		case InputPeerUser:
-		    *offset += 16;
-			return;
-		case InputPeerChannel:
-		    *offset += 16;
-			return;
-		case InputPeerUserFromChannel:
-		    read_Input_Peer(data, offset);
-		    *offset += 12;
-			return;
-		case InputPeerChannelFromMessage:
-		    read_Input_Peer(data, offset);
-		    *offset += 12;
-			return;
-		default :
-		    return;
-	}
+static BOOL read_Input_Peer(NSData *data, int *offset) {
+    if (!data || !offset || *offset < 0) return NO;
+    const NSUInteger length = data.length;
+    if ((NSUInteger)*offset > length || length - (NSUInteger)*offset < sizeof(int32_t)) return NO;
+    int32_t peerConstructorID = 0;
+    [data getBytes:&peerConstructorID range:NSMakeRange((NSUInteger)*offset, sizeof(peerConstructorID))];
+    *offset += (int)sizeof(peerConstructorID);
+    NSUInteger extra = 0;
+    switch (peerConstructorID) {
+        case 2134579434: // inputPeerEmpty
+        case 2107670217: // inputPeerSelf
+            return YES;
+        case 900291769: // inputPeerChat
+            extra = 8; break;
+        case -571955892: // inputPeerUser
+        case 666680316: // inputPeerChannel
+            extra = 16; break;
+        case -1468331492: // inputPeerUserFromMessage
+        case -1121318848: // inputPeerChannelFromMessage
+            if (!read_Input_Peer(data, offset)) return NO;
+            extra = 12; break;
+        default:
+            return NO;
+    }
+    if ((NSUInteger)*offset > length || length - (NSUInteger)*offset < extra) return NO;
+    *offset += (int)extra;
+    return YES;
 }
 
 void handleSetTyping(MTRequest *request, NSData *payload) {
-	
+    if (!request || payload.length < 8) return;
 	int offset = 0; 
 	offset += 4; // Skip First 4 Bytes of constructor id;
 	int32_t flags = 0;
 	[payload getBytes:&flags range:NSMakeRange(offset, 4)];
 	offset += 4;
 	
-	read_Input_Peer(payload, &offset); // Read Peer
-	
+	if (!read_Input_Peer(payload, &offset)) return; // Read Peer
 	if ((flags & (1 << 0)) != 0) {
+        if ((NSUInteger)offset > payload.length || payload.length - (NSUInteger)offset < 4) return;
 		offset += 4; // Topic id
 	}
-	
+    if ((NSUInteger)offset > payload.length || payload.length - (NSUInteger)offset < 4) return;
 	int32_t actionID = 0;
-	[payload getBytes:&actionID range:NSMakeRange(offset, 4)];
+	[payload getBytes:&actionID range:NSMakeRange((NSUInteger)offset, 4)];
 	
 	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
 	bool shouldBlockAction = false;
@@ -127,7 +111,8 @@ void handleSetTyping(MTRequest *request, NSData *payload) {
 		  shouldBlockAction = [defaults boolForKey:kDisableSpeakingInGroupCallStatus];
 		  break;
 		case kActionIDReserverHistoryImport:
-		  shouldBlockAction = [defaults boolForKey:@"reserverHistroyImport"];
+		  shouldBlockAction = [defaults boolForKey:@"disableHistoryImport"] ||
+              [defaults boolForKey:@"reserverHistroyImport"];
 		  break;
 		case kActionIDChoosingSticker:
 		  shouldBlockAction = [defaults boolForKey:kDisableChoosingStickerStatus];
@@ -146,6 +131,7 @@ void handleSetTyping(MTRequest *request, NSData *payload) {
 }
 
 void handleMessageReadReceipt(MTRequest *request, NSData *payload) {
+    if (!request) return;
 	if ([[NSUserDefaults standardUserDefaults] boolForKey:kDisableMessageReadReceipt]) {
 		
 		 uint8_t header[] = {0x85, 0x91, 0xD1, 0x84}; // messages.affectedMessages#84d19185
@@ -162,6 +148,7 @@ void handleMessageReadReceipt(MTRequest *request, NSData *payload) {
 }
 
 void handleStoriesReadReceipt(MTRequest *request, NSData *payload) {
+    if (!request) return;
 	if ([[NSUserDefaults standardUserDefaults] boolForKey:kDisableStoriesReadReceipt]) {
 		
 		uint8_t vectorID[] = {0x15, 0xC4, 0xB5, 0x1C}; // vector#1cb5c415
@@ -176,6 +163,7 @@ void handleStoriesReadReceipt(MTRequest *request, NSData *payload) {
 }
 
 void handleGetSponsoredMessages(MTRequest *request, NSData *payload) {
+    if (!request) return;
 	if ([[NSUserDefaults standardUserDefaults] boolForKey:kDisableAllAds]) {
 		
 		uint8_t header[] = {0x0F, 0X49, 0X39, 0X18}; // messages.sponsoredMessagesEmpty#1839490f
@@ -184,6 +172,7 @@ void handleGetSponsoredMessages(MTRequest *request, NSData *payload) {
 }
 
 void handleChannelsReadReceipt(MTRequest *request, NSData *payload) {
+    if (!request) return;
 	if ([[NSUserDefaults standardUserDefaults] boolForKey:kDisableMessageReadReceipt]) {
 		request.fakeData = boolTrue();
 	}

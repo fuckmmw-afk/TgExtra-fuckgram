@@ -79,7 +79,8 @@
     CGFloat savedLatitude = [[NSUserDefaults standardUserDefaults] floatForKey:FAKE_LATITUDE_KEY];
     
     CLLocationCoordinate2D centerCoordinate;
-    if (savedLongitude && savedLatitude) {
+    if ([[NSUserDefaults standardUserDefaults] objectForKey:FAKE_LONGITUDE_KEY] &&
+        [[NSUserDefaults standardUserDefaults] objectForKey:FAKE_LATITUDE_KEY]) {
         centerCoordinate = CLLocationCoordinate2DMake(savedLatitude, savedLongitude);
         // Add a pin for the saved location
         [self addPinAtCoordinate:centerCoordinate withTitle:@"Last Selected Location"];
