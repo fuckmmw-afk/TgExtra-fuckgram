@@ -1,4 +1,5 @@
 #import "Headers.h"
+#import "TGExtraEmbeddedStrings.h"
 #import <objc/runtime.h>
 
 @interface LanguageSelector ()
@@ -125,6 +126,7 @@
     NSDictionary *languageData = self.languages[indexPath.row];
 
     NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:languageData[@"path"]];
+    if (!dict) dict = TGExtraEmbeddedStrings(languageData[@"code"]);
 
     if (!dict) {
         [self showAlertWithTitle:@"Error" message:@"Failed to load language localization data"];

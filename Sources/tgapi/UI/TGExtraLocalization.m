@@ -1,4 +1,5 @@
 #import "Headers.h"
+#import "TGExtraEmbeddedStrings.h"
 
 @implementation TGExtraLocalization
 
@@ -24,7 +25,9 @@
 		localizationFilePath = [NSString stringWithFormat:@"%@/TGExtra.bundle/%@.lproj/Localizable.strings", [[NSBundle mainBundle] resourcePath], selectedLanguageCode];
 	}
 
+	// A sideloaded IPA usually carries only the dylib, without TGExtra.bundle.
 	NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:localizationFilePath];
+	if (!dict) dict = TGExtraEmbeddedStrings(selectedLanguageCode) ?: TGExtraEmbeddedStrings(@"en");
 
 	self.localization = [[objc_getClass("TGLocalization") alloc] initWithVersion:96929692
                                                                    code:selectedLanguageCode

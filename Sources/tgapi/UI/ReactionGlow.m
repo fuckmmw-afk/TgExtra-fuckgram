@@ -206,17 +206,30 @@ static void TGGlowRGB(UIColor *average, CGFloat *red, CGFloat *green, CGFloat *b
     [visible getRed:red green:green blue:blue alpha:&alpha];
 }
 
-static UIColor *TGAverageIconColor(UIView *icon, uint8_t alphaMask[24 * 24],
+// The icon's alpha is sampled at its on-screen pixel size, so the halo keeps
+// the outline of the reaction art instead of a coarse 24px blob.
+enum { kGlowMinSide = 24, kGlowMaxSide = 96 };
+
+static size_t TGGlowSampleSide(UIView *icon) {
+    CGSize size = icon.bounds.size;
+    CGFloat scale = icon.window.screen.scale ?: UIScreen.mainScreen.scale;
+    size_t side = (size_t)ceil(fmax(size.width, size.height) * scale);
+    if (side < kGlowMinSide) side = kGlowMinSide;
+    if (side > kGlowMaxSide) side = kGlowMaxSide;
+    return side;
+}
+
+static UIColor *TGAverageIconColor(UIView *icon, uint8_t *alphaMask, size_t side,
                                    uint64_t *maskHash) {
     CGSize size = icon.bounds.size;
     if (size.width < 1.0 || size.height < 1.0) return nil;
-    enum { side = 24 };
-    uint8_t pixels[side * side * 4] = {0};
+    uint8_t *pixels = calloc(side * side, 4);
+    if (!pixels) return nil;
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGContextRef ctx = CGBitmapContextCreate(pixels, side, side, 8, side * 4,
         space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
     CGColorSpaceRelease(space);
-    if (!ctx) return nil;
+    if (!ctx) { free(pixels); return nil; }
     CGContextScaleCTM(ctx, side / size.width, side / size.height);
     [icon.layer renderInContext:ctx];
     CGContextRelease(ctx);
@@ -226,48 +239,58 @@ static UIColor *TGAverageIconColor(UIView *icon, uint8_t alphaMask[24 * 24],
     for (size_t i = 0; i < side * side; ++i) {
         const uint8_t *p = pixels + i * 4;
         alphaMask[i] = p[3];
-        hash = (hash ^ p[3]) * UINT64_C(1099511628211);
+        hash = (hash ^ (p[3] >> 3)) * UINT64_C(1099511628211);
         if (p[3] < 28) continue;
         red += p[0]; green += p[1]; blue += p[2]; weight += p[3];
     }
+    free(pixels);
     if (maskHash) *maskHash = hash;
-    if (weight < 255.0 * 6.0) return nil;
+    if (weight < 255.0 * (double)(side * side) / 96.0) return nil;
     return [UIColor colorWithRed:fmin(1.0, red / weight)
                           green:fmin(1.0, green / weight)
                            blue:fmin(1.0, blue / weight) alpha:1.0];
 }
 
-// Blur the actual alpha silhouette of the reaction art. The halo is a small
-// image behind that art, with no pill-shaped path or rectangle.
-static CGImageRef TGCreateIconHalo(const uint8_t alphaMask[24 * 24],
+static float TGGlowSigma(size_t side) { return fmaxf(1.5f, (float)side * 0.09f); }
+static size_t TGGlowPad(size_t side) { return (size_t)ceilf(TGGlowSigma(side) * 3.0f); }
+
+// Blur the alpha silhouette with a small Gaussian (about 9% of the icon) so
+// the halo hugs the art, with TGGlowPad() of margin on each side.
+static CGImageRef TGCreateIconHalo(const uint8_t *alphaMask, size_t side,
                                    UIColor *average) {
-    enum { side = 24, pad = 14, output = side + pad * 2, radius = 11 };
+    float sigma = TGGlowSigma(side);
+    int radius = (int)TGGlowPad(side);
+    int pad = radius;
+    int output = (int)side + pad * 2;
     CGFloat red = 0, green = 0, blue = 0;
     TGGlowRGB(average, &red, &green, &blue);
-    float kernel[radius * 2 + 1];
+    float *kernel = malloc(sizeof(float) * (radius * 2 + 1));
+    float *horizontal = calloc((size_t)output * output, sizeof(float));
+    uint8_t *pixels = calloc((size_t)output * output, 4);
+    if (!kernel || !horizontal || !pixels) {
+        free(kernel); free(horizontal); free(pixels);
+        return NULL;
+    }
     float kernelTotal = 0;
     for (int k = -radius; k <= radius; ++k) {
-        float value = expf(-(float)(k * k) / (2.0f * 4.5f * 4.5f));
+        float value = expf(-(float)(k * k) / (2.0f * sigma * sigma));
         kernel[k + radius] = value;
         kernelTotal += value;
     }
-    float horizontal[output * output] = {0};
     for (int y = 0; y < output; ++y) {
+        int sampleY = y - pad;
+        if (sampleY < 0 || sampleY >= (int)side) continue;
         for (int x = 0; x < output; ++x) {
             float sum = 0;
             for (int k = -radius; k <= radius; ++k) {
                 int sampleX = x + k - pad;
-                int sampleY = y - pad;
-                if (sampleX >= 0 && sampleX < side &&
-                    sampleY >= 0 && sampleY < side) {
+                if (sampleX >= 0 && sampleX < (int)side) {
                     sum += alphaMask[sampleY * side + sampleX] * kernel[k + radius];
                 }
             }
             horizontal[y * output + x] = sum / kernelTotal;
         }
     }
-    uint8_t *pixels = calloc(output * output, 4);
-    if (!pixels) return NULL;
     for (int y = 0; y < output; ++y) {
         for (int x = 0; x < output; ++x) {
             float sum = 0;
@@ -277,16 +300,16 @@ static CGImageRef TGCreateIconHalo(const uint8_t alphaMask[24 * 24],
                     sum += horizontal[sampleY * output + x] * kernel[k + radius];
                 }
             }
-            // Brightest directly beneath the symbol, then a smooth Gaussian
-            // falloff into transparency. This only colors the icon silhouette.
-            uint8_t a = (uint8_t)lrintf(fminf(255.0f, 1.55f * sum / kernelTotal));
-            size_t offset = (y * output + x) * 4;
+            uint8_t a = (uint8_t)lrintf(fminf(255.0f, 2.4f * sum / kernelTotal));
+            size_t offset = ((size_t)y * output + x) * 4;
             pixels[offset] = (uint8_t)lrint(red * a);
             pixels[offset + 1] = (uint8_t)lrint(green * a);
             pixels[offset + 2] = (uint8_t)lrint(blue * a);
             pixels[offset + 3] = a;
         }
     }
+    free(kernel);
+    free(horizontal);
     return TGImageFromPixels(pixels, output, output);
 }
 
@@ -329,19 +352,21 @@ static void TGUpdateGlow(UIView *icon) {
     owner.view = button;
     TGSuppressPillBackground(button, pill);
     TGHideExtras(pill, icon, objc_getAssociatedObject(button, kGlowLayerKey));
-    uint8_t alphaMask[24 * 24] = {0};
+    size_t side = TGGlowSampleSide(icon);
+    uint8_t *alphaMask = calloc(side * side, 1);
+    if (!alphaMask) return;
     uint64_t maskHash = 0;
-    UIColor *color = TGAverageIconColor(icon, alphaMask, &maskHash);
-    if (!color) return;
+    UIColor *color = TGAverageIconColor(icon, alphaMask, side, &maskHash);
+    if (!color) { free(alphaMask); return; }
     objc_setAssociatedObject(icon, kLastSampleKey, @(CACurrentMediaTime()),
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     CALayer *anchor = nil;
     CALayer *host = TGGlowHostLayer(pill, icon, &anchor);
-    if (!host || !anchor) return;
+    if (!host || !anchor) { free(alphaMask); return; }
     CGRect iconFrame = [icon.layer convertRect:icon.bounds toLayer:host];
-    CGFloat marginX = iconFrame.size.width * (14.0 / 24.0);
-    CGFloat marginY = iconFrame.size.height * (14.0 / 24.0);
-    CGRect glowFrame = CGRectInset(iconFrame, -marginX, -marginY);
+    size_t pad = TGGlowPad(side);
+    CGRect glowFrame = CGRectInset(iconFrame,
+        -iconFrame.size.width * pad / side, -iconFrame.size.height * pad / side);
     CALayer *glow = objc_getAssociatedObject(button, kGlowLayerKey);
     UIColor *oldColor = objc_getAssociatedObject(button, kGlowColorKey);
     NSNumber *oldMask = objc_getAssociatedObject(button, kGlowMaskKey);
@@ -349,10 +374,12 @@ static void TGUpdateGlow(UIView *icon) {
         CGRectEqualToRect(glow.frame, glowFrame) &&
         TGGlowColorsClose(color, oldColor) &&
         oldMask.unsignedLongLongValue == maskHash) {
+        free(alphaMask);
         TGHideExtras(pill, icon, glow);
         return;
     }
-    CGImageRef halo = TGCreateIconHalo(alphaMask, color);
+    CGImageRef halo = TGCreateIconHalo(alphaMask, side, color);
+    free(alphaMask);
     if (!halo) return;
     if (!glow) {
         glow = [CALayer layer];

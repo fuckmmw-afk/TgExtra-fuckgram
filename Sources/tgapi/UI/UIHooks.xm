@@ -65,6 +65,7 @@ void showUI() {
         }
         customLog(@"Fuckgram menu show requested keyWindow=%p", window);
         TGExtraPresentedMenu = [[UINavigationController alloc] initWithRootViewController:[TGExtra new]];
+        TGExtraPresentedMenu.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
         [presenter presentViewController:TGExtraPresentedMenu animated:YES completion:nil];
     });
 }

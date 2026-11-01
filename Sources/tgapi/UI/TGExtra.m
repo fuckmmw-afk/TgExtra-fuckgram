@@ -21,7 +21,7 @@
 	[self setupIconAsHeader];
 	[self setupApplyButton];
 	self.title = @"Fuckgram";
-	self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+	self.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
 
 	[[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(didChangeLanguage)
@@ -497,7 +497,7 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 		if (indexPath.row == 0) {
 			cell.textLabel.text = @"Chocolate Fluffy (Dumb Whore)";
 			cell.detailTextLabel.text = @"Developer";
-			cell.detailTextLabel.textColor = [UIColor lightGrayColor];
+			cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
 			NSData *imageData = [[NSData alloc] initWithBase64EncodedString:CHOCOPNG options:NSDataBase64DecodingIgnoreUnknownCharacters];
 			cell.imageView.image = [UIImage imageWithData:imageData scale:2.0];
 			cell.imageView.layer.cornerRadius = 40/8;
@@ -511,7 +511,7 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 			cell.imageView.image = [UIImage systemImageNamed:@"note.text"];
 			cell.imageView.tintColor = [self dynamicColorBW];
 			cell.accessoryView = nil;
-			cell.detailTextLabel.textColor = [UIColor lightGrayColor];
+			cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
 		}
 		cell.textLabel.numberOfLines = 0;
 		cell.detailTextLabel.numberOfLines = 0;
