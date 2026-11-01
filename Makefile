@@ -3,12 +3,12 @@ TARGET = iphone:16.5:14.0
 
 include $(THEOS)/makefiles/common.mk
 
-TWEAK_NAME = TGExtra
+TWEAK_NAME = fuckgram
 
 $(TWEAK_NAME)_FILES = $(shell find Sources \( -name '*.swift' -o -name '*.m' -o -name '*.xm' \))
 $(TWEAK_NAME)_SWIFTFLAGS = -ISources/tgapiC/include
 $(TWEAK_NAME)_CFLAGS = -fobjc-arc -ISources/tgapiC/include -Wno-deprecated-declarations -Wno-unused-function
-$(TWEAK_NAME)_FRAMEWORKS = CoreServices QuartzCore CoreLocation MapKit
+$(TWEAK_NAME)_FRAMEWORKS = CoreServices QuartzCore CoreLocation MapKit AVFoundation
 $(TWEAK_NAME)_LOGOS_DEFAULT_GENERATOR = internal
 $(TWEAK_NAME)_RESOURCE_FILES = Sources/tgapi/Resources
 

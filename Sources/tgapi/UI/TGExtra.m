@@ -167,7 +167,7 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 		case CREDITS:
 		   return 2;
         case EXTENSIONS:
-           return 2;
+           return 4;
 		default:
 		   return 0;
 	}
@@ -522,9 +522,12 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
     if (indexPath.section == EXTENSIONS) {
         cell = [self switchCellFromTableView:tableView];
         cell.imageView.image = nil;
-        NSArray *titles = @[@"Reaction glow", @"Allow explicit content"];
+        NSArray *titles = @[@"Reaction glow", @"Allow explicit content", @"Use iPhone mic",
+            @"Never stop music"];
         NSArray *details = @[@"Adds a color halo around reaction icons.",
-            @"Removes the explicit content gate when enabled."];
+            @"Removes the explicit content gate when enabled.",
+            @"Records voice and video messages with the iPhone microphone, ignoring AirPods and other headsets.",
+            @"Keeps music playing on the Bluetooth device while recording a message, using the iPhone microphone."];
         cell.textLabel.text = titles[indexPath.row];
         cell.detailTextLabel.text = details[indexPath.row];
         UISwitch *toggle = (UISwitch *)cell.accessoryView;
@@ -645,6 +648,8 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
             switch (indexPath.row) {
                 case 0: return TGExtraReactionGlowKey;
                 case 1: return @"TGExtraAllowExplicitContent";
+                case 2: return TGExtraUseIPhoneMicKey;
+                case 3: return TGExtraNeverStopMusicKey;
                 default: return nil;
             }
         default:
