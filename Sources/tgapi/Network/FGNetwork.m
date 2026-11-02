@@ -5,6 +5,7 @@
 #import "FGServerKey.h"
 #import "../Constants.h"
 #import "../UI/TGExtraFeatures.h"
+#import "../Core/FGCoreGate.h"
 
 #ifndef FG_CORE_BUILD
 #define FG_CORE_BUILD 0
@@ -12,8 +13,8 @@
 #ifndef FG_CORE_VERSION
 #define FG_CORE_VERSION 0.0.0
 #endif
-// Lowest loader ABI this core works with; the server only offers a core to
-// loaders that satisfy it.
+// Lowest hand-off ABI (FG_LOADER_ABI in FGCoreGate.c) of the injected copy
+// this core works with; the server only offers a core to copies that satisfy it.
 #define FG_MIN_LOADER_ABI 1
 #define FG_STR2(x) #x
 #define FG_STR(x) FG_STR2(x)
@@ -389,7 +390,7 @@ static NSString *FGInstalledTeamID(void) {
 
 - (NSString *)coreSource {
     const char *source = getenv("FUCKGRAM_CORE_SOURCE");
-    return source ? @(source) : nil;
+    return source ? @(source) : @"bundled";
 }
 
 - (int)loaderABI {
@@ -398,9 +399,8 @@ static NSString *FGInstalledTeamID(void) {
 }
 
 - (NSString *)coreDescription {
-    NSString *source = self.coreSource ?: @"injected without loader";
     return [NSString stringWithFormat:@"%s (build %lld), %@", FG_STR(FG_CORE_VERSION),
-            (long long)FG_CORE_BUILD, source];
+            (long long)FG_CORE_BUILD, self.coreSource];
 }
 
 - (NSString *)loaderError {
@@ -428,10 +428,6 @@ static NSString *FGInstalledTeamID(void) {
 
 - (void)checkForUpdate {
     if (!self.isConfigured) return [self setUpdate:FGUpdateStateIdle status:@"Not configured"];
-    if (!self.coreSource) {
-        return [self setUpdate:FGUpdateStateFailed
-                        status:@"Core was injected directly. Inject the Fuckgram loader once to get updates."];
-    }
     if (self.updateState == FGUpdateStateChecking || self.updateState == FGUpdateStateDownloading) return;
     [self setUpdate:FGUpdateStateChecking status:@"Checking…"];
     long long current = MAX((long long)FG_CORE_BUILD, self.pendingBuild);
@@ -488,7 +484,7 @@ static NSString *FGInstalledTeamID(void) {
         return nil;
     }
     if ([manifest[@"min_loader_abi"] intValue] > self.loaderABI) {
-        *problem = @"This update needs a newer loader: re-inject the IPA once";
+        *problem = @"This update needs a newer injected fuckgram.dylib: re-inject the IPA once";
         return nil;
     }
     return manifest;
@@ -533,7 +529,7 @@ didFinishDownloadingToURL:(NSURL *)location {
 }
 
 // Puts a verified download at core/<build>/ and points core/current at it;
-// the loader picks it up on the next launch.
+// the injected copy hands off to it on the next launch.
 - (NSString *)installDownloadedCore:(NSURL *)location manifest:(NSDictionary *)manifest {
     NSFileManager *files = NSFileManager.defaultManager;
     NSNumber *size = [files attributesOfItemAtPath:location.path error:NULL][NSFileSize];
@@ -578,8 +574,8 @@ didFinishDownloadingToURL:(NSURL *)location {
 
 #pragma mark - Startup
 
-// Tells the loader that this downloaded core started fine, so it is not
-// rolled back.
+// Tells the injected copy that this downloaded core started fine, so it is
+// not rolled back (see FGCoreGate.c).
 - (void)markHealthy {
     [NSFileManager.defaultManager removeItemAtURL:[FGNetwork.coreDirectory URLByAppendingPathComponent:@"booting"]
                                             error:NULL];
@@ -607,6 +603,8 @@ didFinishDownloadingToURL:(NSURL *)location {
 @end
 
 __attribute__((constructor)) static void FGNetworkInit(void) {
+    // Extensions only run the injected copy and never sync or update.
+    if (!FGCoreShouldRun() || [NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         [[FGNetwork shared] start];
     });

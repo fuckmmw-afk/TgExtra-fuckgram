@@ -2,6 +2,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 #import "UI/TGExtraFeatures.h"
+#import "Core/FGCoreGate.h"
 
 // "Use iPhone mic" and "Never stop music" for voice and video messages.
 //
@@ -221,6 +222,7 @@ static void FGInstallCaptureHook(void) {
 }
 
 __attribute__((constructor)) static void FGAudioRoutingInit(void) {
+    if (!FGCoreShouldRun()) return;
     @autoreleasepool {
         if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) return;
         FGInstallAudioSessionHooks();

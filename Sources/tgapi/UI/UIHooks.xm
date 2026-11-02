@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import "Headers.h"
 #import "../Logger/Logger.h"
+#import "../Core/FGCoreGate.h"
 
 // Menu Open
 @interface ASDisplayNode : NSObject
@@ -208,6 +209,7 @@ static void TGInstallMenuHooks(void) {
 
 __attribute__((constructor))
 static void hook() {
+	if (!FGCoreShouldRun()) return;
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC),
 	               dispatch_get_main_queue(), ^{ TGInstallMenuHooks(); });
 }

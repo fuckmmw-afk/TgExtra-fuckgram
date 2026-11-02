@@ -11,6 +11,7 @@
 #import <mach-o/dyld.h>
 #import <objc/runtime.h>
 #import <os/lock.h>
+#import "Core/FGCoreGate.h"
 
 // Fixes Telegram 13.x crashing on launch when the IPA is signed with your own
 // certificate.
@@ -225,6 +226,7 @@ static BOOL SFImageLoaded(const char *needle) {
 
 __attribute__((constructor))
 static void SFInit(void) {
+  if (!FGCoreShouldRun()) return;
   @autoreleasepool {
     // Lead 2.0+ carries this same fix; let it handle things if it's injected too.
     if (dlsym(RTLD_DEFAULT, "LeadSideloadFixSummary")) {

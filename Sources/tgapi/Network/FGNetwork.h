@@ -39,7 +39,7 @@ typedef NS_ENUM(NSInteger, FGUpdateState) {
 
 // "1.4.0 (build 1762070000), downloaded"
 @property (nonatomic, readonly, copy) NSString *coreDescription;
-// Why the loader fell back to the bundled core, if it did.
+// Why the injected copy did not hand off to a downloaded core, if it did not.
 @property (nonatomic, readonly, copy) NSString *loaderError;
 @property (nonatomic, readonly) BOOL canRevertToBundled;
 

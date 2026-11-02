@@ -6,6 +6,7 @@
 #import <stdint.h>
 #import <stdlib.h>
 #import "TGExtraFeatures.h"
+#import "../Core/FGCoreGate.h"
 
 // The two Swift UIView classes and their UIKit ancestry are present in the
 // decrypted Telegram 12.9.4 Objective-C metadata. No Swift ivar is read.
@@ -653,5 +654,6 @@ static void TGInstallReactionGlow(void) {
 }
 
 __attribute__((constructor)) static void TGReactionGlowStart(void) {
+    if (!FGCoreShouldRun()) return;
     dispatch_async(dispatch_get_main_queue(), ^{ TGInstallReactionGlow(); });
 }
