@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <CommonCrypto/CommonDigest.h>
 #import "FGNetwork.h"
+#import "FGInstallFingerprint.h"
 #import "../Constants.h"
 #import "../UI/TGExtraFeatures.h"
 
@@ -65,6 +66,9 @@ static NSString *FGRelativeDate(NSDate *date) {
 @interface FGNetwork ()
 @property (nonatomic, readwrite) FGSyncState syncState;
 @property (nonatomic, readwrite, copy) NSString *syncStatus;
+@property (nonatomic, readwrite) FGUpdateState updateState;
+@property (nonatomic, readwrite, copy) NSString *updateStatus;
+@property (nonatomic, readwrite) NSURL *installURL;
 @end
 
 @implementation FGNetwork {
@@ -89,6 +93,8 @@ static NSString *FGRelativeDate(NSDate *date) {
         configuration.timeoutIntervalForRequest = 20;
         _session = [NSURLSession sessionWithConfiguration:configuration];
         _syncStatus = self.isConfigured ? [self lastSyncDescription] : @"Not configured";
+        _updateStatus = [NSString stringWithFormat:@"Fuckgram %s (build %lld)", FG_STR(FG_CORE_VERSION),
+                         (long long)FG_CORE_BUILD];
         _observedHash = [self snapshotHash:[self localSnapshot]];
     }
     return self;
@@ -313,6 +319,61 @@ static NSString *FGRelativeDate(NSDate *date) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         if (generation == self->_changeGeneration) [self syncNow];
     });
+}
+
+#pragma mark - App update
+
+- (void)setUpdate:(FGUpdateState)state status:(NSString *)status {
+    self.updateState = state;
+    self.updateStatus = status;
+    [self announce];
+}
+
+- (void)requestUpdate:(BOOL)force {
+    if (!self.isConfigured) return [self setUpdate:FGUpdateStateFailed status:@"Set the server and sync key first."];
+    if (self.updateState == FGUpdateStateBuilding) return;
+    self.installURL = nil;
+    [self setUpdate:FGUpdateStateBuilding status:@"Describing this install…"];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDictionary *fingerprint = FGInstallFingerprint((long long)FG_CORE_BUILD);
+        NSMutableURLRequest *request = [self requestForPath:@"/ota/build"];
+        request.HTTPMethod = @"POST";
+        [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+        request.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"fingerprint": fingerprint, @"force": @(force)}
+                                                           options:0 error:NULL];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self send:request completion:^(NSDictionary *json, NSInteger status, NSString *error) {
+                if (error) return [self setUpdate:FGUpdateStateFailed status:error];
+                [self pollUpdateJob:json[@"id"]];
+            }];
+        });
+    });
+}
+
+// The server builds in the background (about half a minute); poll its job.
+- (void)pollUpdateJob:(NSString *)job {
+    if (![job isKindOfClass:NSString.class]) return [self setUpdate:FGUpdateStateFailed status:@"Server did not start a build"];
+    [self send:[self requestForPath:[@"/ota/job/" stringByAppendingString:job]]
+    completion:^(NSDictionary *json, NSInteger status, NSString *error) {
+        if (error) return [self setUpdate:FGUpdateStateFailed status:error];
+        NSString *state = json[@"state"];
+        if ([state isEqualToString:@"ready"]) {
+            self.installURL = [NSURL URLWithString:json[@"install_url"]];
+            return [self setUpdate:self.installURL ? FGUpdateStateReady : FGUpdateStateFailed
+                            status:[NSString stringWithFormat:@"Fuckgram %@ (build %@) is ready. Tap to install.",
+                                    json[@"latest_version"], json[@"latest_build"]]];
+        }
+        if ([state isEqualToString:@"up_to_date"]) {
+            return [self setUpdate:FGUpdateStateUpToDate
+                            status:[NSString stringWithFormat:@"Up to date (build %lld). Tap to rebuild anyway.",
+                                    (long long)FG_CORE_BUILD]];
+        }
+        if ([state isEqualToString:@"error"]) return [self setUpdate:FGUpdateStateFailed status:json[@"message"] ?: @"Build failed"];
+        [self setUpdate:FGUpdateStateBuilding status:[NSString stringWithFormat:@"%@…", json[@"step"] ?: @"Building"]];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            [self pollUpdateJob:job];
+        });
+    }];
 }
 
 #pragma mark - Startup

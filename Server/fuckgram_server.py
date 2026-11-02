@@ -5,7 +5,14 @@
     fuckgram_server.py serve [--port 8796]        run the HTTP API (behind nginx)
     fuckgram_server.py set-p12 cert.p12           signing identity for published cores
     fuckgram_server.py publish FuckgramCore.dylib [--notes TEXT]
+    fuckgram_server.py set-profile x.mobileprovision   profile for OTA builds
+    fuckgram_server.py set-base Telegram.ipa           decrypted IPA the OTA builds start from
     fuckgram_server.py list | yank BUILD | rotate-sync-key | show
+
+OTA updates: the tweak posts a fingerprint of the installed app to
+/ota/build; ota_builder.py rebuilds it from the base IPA with the newest CI
+fuckgram.dylib, signs it, and /ota/<token>/manifest.plist + app.ipa serve
+it to iOS for an itms-services install.
 
 State lives in FUCKGRAM_DATA (default /var/lib/fuckgram):
     config.json        sync key hash, signing identity, team id
@@ -18,7 +25,7 @@ The API is mounted under /fuckgram/api/v1 and every call except /ping needs
 served at /files/<name>?key=<sync key> for downloads in a browser.
 """
 import argparse, base64, datetime, getpass, hashlib, hmac, json, os, re, secrets
-import shutil, subprocess, sys, tempfile, threading, time, urllib.request
+import shutil, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -29,11 +36,14 @@ from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import NameOID
 
 DATA = os.environ.get('FUCKGRAM_DATA', '/var/lib/fuckgram')
+PUBLIC_URL = os.environ.get('FUCKGRAM_PUBLIC_URL', 'https://fuckmmw.space/fuckgram')
 PREFIX = '/fuckgram/api/v1'
 LDID = os.environ.get('FUCKGRAM_LDID', '/root/theos/toolchain/linux/iphone/bin/ldid')
 CORE_NAME = 'FuckgramCore.dylib'
 MAX_SETTINGS_BYTES = 256 * 1024
 MAX_DIAGNOSTICS_BYTES = 8 * 1024 * 1024
+MAX_FINGERPRINT_BYTES = 8 * 1024 * 1024
+OTA_KEEP = 3
 MAX_CHUNK_BYTES = 64 * 1024 * 1024  # Cloudflare caps a request body at 100 MB
 UPLOAD_NAME = re.compile(r'[A-Za-z0-9._-]{1,120}')
 UPLOAD_PAGE = '''<!doctype html>
@@ -80,6 +90,49 @@ document.getElementById('go').onclick = async () => {
 BUILD_MARKER = re.compile(rb'FGCORE-BUILD:(\d+);VERSION:([^;\0]{1,32});ABI:(\d+);')
 
 lock = threading.Lock()
+jobs = {}            # OTA build jobs by id, newest last
+build_lock = threading.Lock()
+
+
+def run_ota_job(job_id, fingerprint, force):
+    import ota_builder
+
+    job = jobs[job_id]
+    def log(step):
+        job.update(state='building', step=step)
+    try:
+        cfg = config()
+        profile = path('signing.mobileprovision')
+        if not cfg.get('p12') or not os.path.isfile(profile):
+            raise ota_builder.BuildError('signing identity or profile missing on the server (set-p12, set-profile)')
+        with build_lock:
+            log('Checking for a newer tweak')
+            os.makedirs(path('ota'), exist_ok=True)
+            run, dylib = ota_builder.latest_ci_dylib(path('ci'))
+            latest, version = ota_builder.dylib_build(dylib)
+            if latest <= int(fingerprint.get('tweak_build') or 0) and not force:
+                job.update(state='up_to_date', step='', latest_build=latest, latest_version=version)
+                return
+            _, manifest = ota_builder.build(fingerprint, data_dir=DATA, p12=cfg['p12'],
+                                            password=cfg.get('p12_password', ''), profile=profile,
+                                            ldid=LDID, log=log)
+            prune_ota()
+        token = manifest['token']
+        manifest_url = '%s/api/v1/ota/%s/manifest.plist' % (PUBLIC_URL, token)
+        job.update(state='ready', step='', latest_build=manifest['tweak_build'],
+                   latest_version=manifest['tweak_version'],
+                   install_url='itms-services://?action=download-manifest&url=' + urllib.parse.quote(manifest_url, safe=''))
+    except ota_builder.BuildError as error:
+        job.update(state='error', step='', message=str(error))
+    except Exception as error:  # report anything else instead of a stuck job
+        job.update(state='error', step='', message='%s: %s' % (type(error).__name__, error))
+
+
+def prune_ota():
+    root = path('ota')
+    builds = [os.path.join(root, n) for n in os.listdir(root) if os.path.isfile(os.path.join(root, n, 'build.json'))]
+    for old in sorted(builds, key=os.path.getmtime)[:-OTA_KEEP]:
+        shutil.rmtree(old, ignore_errors=True)
 
 
 def path(*parts):
@@ -250,6 +303,9 @@ class Handler(BaseHTTPRequestHandler):
         route, query = self.route()
         if route == '/ping':
             return self.reply(200, {'ok': True, 'server_time': now_iso()})
+        match = re.fullmatch(r'/ota/([0-9a-f]{40})/(manifest\.plist|app\.ipa)', route or '')
+        if match:  # fetched by iOS itself, which cannot send the key: the token is the secret
+            return self.send_ota(*match.groups())
         if route == '/uploader':
             if not self.authorized(query):
                 return
@@ -271,6 +327,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, load_json(path('settings.json'), {'revision': 0, 'settings': {}}))
         if route == '/core/latest':
             return self.core_latest(query)
+        match = re.fullmatch(r'/ota/job/([0-9a-f]{16})', route)
+        if match:
+            job = jobs.get(match.group(1))
+            return self.reply(200, job) if job else self.reply(404, {'error': 'no such job'})
         if route == '/diag':
             folder = path('diag')
             names = sorted(n for n in os.listdir(folder) if not n.startswith('.')) if os.path.isdir(folder) else []
@@ -284,6 +344,45 @@ class Handler(BaseHTTPRequestHandler):
         if match:
             return self.send_core(match.group(1))
         self.reply(404, {'error': 'not found'})
+
+    def do_POST(self):
+        route, query = self.route()
+        if route != '/ota/build':
+            return self.reply(404, {'error': 'not found'})
+        if not self.authorized():
+            return
+        length = int(self.headers.get('Content-Length') or 0)
+        if length <= 0 or length > MAX_FINGERPRINT_BYTES:
+            return self.reply(413, {'error': 'body too large or empty'})
+        try:
+            body = json.loads(self.rfile.read(length))
+            fingerprint = body['fingerprint']
+            if not fingerprint['bundles'] or not isinstance(fingerprint['files'], list):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            return self.reply(400, {'error': 'expected {"fingerprint": {...}}'})
+        job_id = secrets.token_hex(8)
+        jobs[job_id] = {'id': job_id, 'state': 'queued', 'step': 'Waiting', 'created_at': now_iso()}
+        for old in list(jobs)[:-20]:
+            jobs.pop(old, None)
+        threading.Thread(target=run_ota_job, args=(job_id, fingerprint, bool(body.get('force'))), daemon=True).start()
+        self.reply(200, jobs[job_id])
+
+    def send_ota(self, token, name):
+        folder = path('ota', token)
+        build = load_json(os.path.join(folder, 'build.json'), None)
+        if not build:
+            return self.reply(404, {'error': 'no such build'})
+        if name == 'app.ipa':
+            return self.stream(os.path.join(folder, 'app.ipa'))
+        import ota_builder
+        data = ota_builder.install_manifest(build, '%s/api/v1/ota/%s/app.ipa' % (PUBLIC_URL, token))
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/xml')
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(data)
 
     def do_PUT(self):
         route, query = self.route()
@@ -479,6 +578,20 @@ def cmd_set_p12(args):
     print('signing identity: %s (team %s), valid until %s' % (name, team or '?', cfg['identity_expires']))
 
 
+def cmd_set_profile(args):
+    config()
+    write_atomic(path('signing.mobileprovision'), open(args.profile, 'rb').read())
+    print('profile stored for OTA builds')
+
+
+def cmd_set_base(args):
+    config()
+    name = os.path.basename(args.ipa)
+    os.makedirs(path('base'), exist_ok=True)
+    shutil.copyfile(args.ipa, path('base', name))
+    print('base IPA stored as %s' % path('base', name))
+
+
 def cmd_show(args):
     cfg = config()
     print('data:      %s' % DATA)
@@ -522,6 +635,8 @@ def main():
     p.set_defaults(func=cmd_set_p12)
     p = sub.add_parser('publish'); p.add_argument('dylib'); p.add_argument('--notes', default='')
     p.set_defaults(func=lambda a: publish(a.dylib, a.notes))
+    p = sub.add_parser('set-profile'); p.add_argument('profile'); p.set_defaults(func=cmd_set_profile)
+    p = sub.add_parser('set-base'); p.add_argument('ipa'); p.set_defaults(func=cmd_set_base)
     sub.add_parser('list').set_defaults(func=cmd_list)
     sub.add_parser('show').set_defaults(func=cmd_show)
     sub.add_parser('rotate-sync-key').set_defaults(func=cmd_rotate)

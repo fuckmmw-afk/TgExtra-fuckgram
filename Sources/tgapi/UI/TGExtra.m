@@ -326,6 +326,7 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
     NETWORK_SERVER = 0,
     NETWORK_SYNC = 1,
     NETWORK_AUTO_SYNC = 2,
+    NETWORK_UPDATE = 3,
 };
 
 // Fuckgram's own sections are shown first; the TGExtra sections follow in
@@ -369,7 +370,7 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
         case REACTION_GLOW:
            return 4;
         case NETWORK:
-           return 3;
+           return 4;
 		default:
 		   return 0;
 	}
@@ -873,6 +874,18 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
 				cell.accessoryView = spinner;
 			}
 			break;
+		case NETWORK_UPDATE:
+			cell.imageView.image = [UIImage systemImageNamed:@"arrow.down.app"];
+			cell.textLabel.text = network.updateState == FGUpdateStateReady ? @"Install update" : @"Update Telegram";
+			cell.detailTextLabel.text = network.updateStatus;
+			if (network.updateState == FGUpdateStateReady) cell.textLabel.textColor = [UIColor systemBlueColor];
+			if (network.updateState == FGUpdateStateFailed) cell.detailTextLabel.textColor = [UIColor systemRedColor];
+			if (network.updateState == FGUpdateStateBuilding) {
+				UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+				[spinner startAnimating];
+				cell.accessoryView = spinner;
+			}
+			break;
 	}
 	return cell;
 }
@@ -888,7 +901,26 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
 			else if (!network.isConfigured) [self showServerSettings];
 			else [network syncNow];
 			break;
+		case NETWORK_UPDATE:
+			if (!network.isConfigured) [self showServerSettings];
+			else if (network.updateState == FGUpdateStateReady) [self openInstallLink];
+			else [network requestUpdate:network.updateState == FGUpdateStateUpToDate];
+			break;
 	}
+}
+
+- (void)openInstallLink {
+	NSURL *url = [FGNetwork shared].installURL;
+	if (!url) return;
+	// iOS asks to install over the current Telegram and closes the app; data stays.
+	[[UIApplication sharedApplication] openURL:url options:@{} completionHandler:^(BOOL opened) {
+		if (opened) return;
+		UIPasteboard.generalPasteboard.string = url.absoluteString;
+		UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Could not open the installer"
+			message:@"The install link is copied. Paste it into Safari." preferredStyle:UIAlertControllerStyleAlert];
+		[alert addAction:[UIAlertAction actionWithTitle:TGLoc(@"OK") style:UIAlertActionStyleDefault handler:nil]];
+		[self presentViewController:alert animated:YES completion:nil];
+	}];
 }
 
 - (void)showServerSettings {

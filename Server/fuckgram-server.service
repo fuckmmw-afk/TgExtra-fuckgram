@@ -4,6 +4,8 @@ After=network.target
 
 [Service]
 Environment=FUCKGRAM_DATA=/var/lib/fuckgram
+# gh (CI artifacts for OTA builds) reads its login from /root/.config/gh
+Environment=HOME=/root
 ExecStart=/usr/bin/python3 /opt/fuckgram/fuckgram_server.py serve --host 127.0.0.1 --port 8796
 Restart=on-failure
 RestartSec=3
