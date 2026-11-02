@@ -1,5 +1,4 @@
 #import "Headers.h"
-#import "Core/FGCoreGate.h"
 
 #define kChannelsReadHistory -871347913
 
@@ -97,9 +96,3 @@
 }
 
 %end
-
-// Explicit so the hooks stay off when a downloaded core takes over.
-%ctor {
-	if (!FGCoreShouldRun()) return;
-	%init;
-}

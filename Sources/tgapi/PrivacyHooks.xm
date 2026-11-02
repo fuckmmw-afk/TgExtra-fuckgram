@@ -1,5 +1,4 @@
 #import "Headers.h"
-#import "Core/FGCoreGate.h"
 
 // Telegram 12.9.x keeps this Objective-C model class in the main binary.  The
 // hook changes only the local content gate; server data and account settings
@@ -12,9 +11,3 @@
     return %orig;
 }
 %end
-
-// Explicit so the hooks stay off when a downloaded core takes over.
-%ctor {
-	if (!FGCoreShouldRun()) return;
-	%init;
-}

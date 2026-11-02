@@ -3,7 +3,6 @@
 #import <objc/runtime.h>
 #import <CoreLocation/CoreLocation.h>
 #import<MapKit/MapKit.h>
-#import "Core/FGCoreGate.h"
 
 static BOOL TGExtraHasSavedCoordinate(NSUserDefaults *defaults) {
     return [defaults objectForKey:FAKE_LATITUDE_KEY] != nil && [defaults objectForKey:FAKE_LONGITUDE_KEY] != nil;
@@ -185,7 +184,6 @@ bool shouldFakeLocation() {
 
 __attribute__((constructor))
 static void initLocationHooks() {
-	if (!FGCoreShouldRun()) return;
 	 %init(
 	    DeviceLocationManager = objc_getClass("DeviceLocationManager.DeviceLocationManager")
 	);

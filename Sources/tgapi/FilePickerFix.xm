@@ -1,5 +1,4 @@
 #import "Headers.h"
-#import "Core/FGCoreGate.h"
 
 bool shouldFixFilePicker() {
 	return [[NSUserDefaults standardUserDefaults] boolForKey:FILE_PICKER_FIX_KEY];
@@ -120,7 +119,6 @@ static NSURL *TGExtraMaterializePickedURL(NSURL *url, NSString *directory) {
 
 __attribute__((constructor))
 static void initFileHooks() {
-	if (!FGCoreShouldRun()) return;
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),	^{
 		
 		int numClasses = objc_getClassList(NULL, 0);

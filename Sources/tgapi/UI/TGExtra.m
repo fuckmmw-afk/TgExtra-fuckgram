@@ -326,11 +326,6 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
     NETWORK_SERVER = 0,
     NETWORK_SYNC = 1,
     NETWORK_AUTO_SYNC = 2,
-    NETWORK_CORE = 3,
-    NETWORK_UPDATE = 4,
-    NETWORK_AUTO_UPDATE = 5,
-    NETWORK_DIAGNOSE = 6,
-    NETWORK_REVERT = 7,
 };
 
 // Fuckgram's own sections are shown first; the TGExtra sections follow in
@@ -374,7 +369,7 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
         case REACTION_GLOW:
            return 4;
         case NETWORK:
-           return [FGNetwork shared].canRevertToBundled ? 8 : 7;
+           return 3;
 		default:
 		   return 0;
 	}
@@ -436,8 +431,7 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
 	if (indexPath.section == REACTION_GLOW && indexPath.row > 0) {
 		return [self glowCellForRow:indexPath.row tableView:tableView];
 	}
-	if (indexPath.section == NETWORK && indexPath.row != NETWORK_AUTO_SYNC &&
-	    indexPath.row != NETWORK_AUTO_UPDATE) {
+	if (indexPath.section == NETWORK && indexPath.row != NETWORK_AUTO_SYNC) {
 		return [self networkCellForRow:indexPath.row tableView:tableView];
 	}
 
@@ -752,11 +746,8 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
             cell.textLabel.text = @"Reaction glow";
             cell.detailTextLabel.text = @"Replaces the reaction pill with a color halo around the icon.";
         } else if (indexPath.section == NETWORK) {
-            BOOL sync = indexPath.row == NETWORK_AUTO_SYNC;
-            cell.textLabel.text = sync ? @"Sync automatically" : @"Install updates automatically";
-            cell.detailTextLabel.text = sync
-                ? @"Downloads settings on launch and uploads them a few seconds after a change."
-                : @"Downloads and installs new tweak versions in the background. They apply on the next launch.";
+            cell.textLabel.text = @"Sync automatically";
+            cell.detailTextLabel.text = @"Downloads settings on launch and uploads them a few seconds after a change.";
         } else {
             cell.textLabel.text = titles[indexPath.row];
             cell.detailTextLabel.text = details[indexPath.row];
@@ -882,41 +873,6 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
 				cell.accessoryView = spinner;
 			}
 			break;
-		case NETWORK_CORE: {
-			cell.imageView.image = [UIImage systemImageNamed:@"shippingbox"];
-			cell.textLabel.text = @"Tweak core";
-			NSString *error = network.loaderError;
-			cell.detailTextLabel.text = error ? [NSString stringWithFormat:@"%@\n%@", network.coreDescription, error]
-			                                  : network.coreDescription;
-			if (error) cell.detailTextLabel.textColor = [UIColor systemOrangeColor];
-			break;
-		}
-		case NETWORK_UPDATE:
-			cell.imageView.image = [UIImage systemImageNamed:@"arrow.down.circle"];
-			cell.textLabel.text = network.updateState == FGUpdateStateInstalled ? @"Restart to update" : @"Check for updates";
-			cell.detailTextLabel.text = network.updateStatus;
-			if (network.updateState == FGUpdateStateFailed) cell.detailTextLabel.textColor = [UIColor systemRedColor];
-			if (network.updateState == FGUpdateStateAvailable || network.updateState == FGUpdateStateInstalled) {
-				cell.textLabel.textColor = [UIColor systemBlueColor];
-			}
-			if (network.updateState == FGUpdateStateChecking || network.updateState == FGUpdateStateDownloading) {
-				UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-				[spinner startAnimating];
-				cell.accessoryView = spinner;
-			}
-			break;
-		case NETWORK_DIAGNOSE:
-			cell.imageView.image = [UIImage systemImageNamed:@"stethoscope"];
-			cell.textLabel.text = @"Diagnose update loading";
-			cell.detailTextLabel.text = @"Checks whether iOS accepts downloaded code and sends the report to the server.";
-			break;
-		case NETWORK_REVERT:
-			cell.imageView.image = [UIImage systemImageNamed:@"arrow.uturn.backward"];
-			cell.imageView.tintColor = [UIColor systemRedColor];
-			cell.textLabel.text = @"Use bundled core";
-			cell.textLabel.textColor = [UIColor systemRedColor];
-			cell.detailTextLabel.text = @"Drops the downloaded core and goes back to the one inside the IPA.";
-			break;
 	}
 	return cell;
 }
@@ -932,40 +888,6 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
 			else if (!network.isConfigured) [self showServerSettings];
 			else [network syncNow];
 			break;
-		case NETWORK_UPDATE:
-			if (!network.isConfigured) [self showServerSettings];
-			else if (network.updateState == FGUpdateStateAvailable) [network installUpdate];
-			else if (network.updateState == FGUpdateStateInstalled) [self applyChanges];
-			else [network checkForUpdate];
-			break;
-		case NETWORK_DIAGNOSE: {
-			UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Diagnosing…"
-				message:nil preferredStyle:UIAlertControllerStyleAlert];
-			[self presentViewController:progress animated:YES completion:nil];
-			[network diagnoseUpdateLoading:^(NSString *summary) {
-				dispatch_async(dispatch_get_main_queue(), ^{
-					[progress dismissViewControllerAnimated:YES completion:^{
-						UIAlertController *result = [UIAlertController alertControllerWithTitle:@"Diagnostics"
-							message:summary preferredStyle:UIAlertControllerStyleAlert];
-						[result addAction:[UIAlertAction actionWithTitle:TGLoc(@"OK") style:UIAlertActionStyleDefault handler:nil]];
-						[self presentViewController:result animated:YES completion:nil];
-					}];
-				});
-			}];
-			break;
-		}
-		case NETWORK_REVERT: {
-			UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Use bundled core?"
-				message:@"The downloaded update is removed. Telegram restarts with the core that came with the IPA."
-				preferredStyle:UIAlertControllerStyleAlert];
-			[alert addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
-			[alert addAction:[UIAlertAction actionWithTitle:@"Use bundled" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-				[network revertToBundledCore];
-				[self.tableView reloadData];
-			}]];
-			[self presentViewController:alert animated:YES completion:nil];
-			break;
-		}
 	}
 }
 
@@ -999,9 +921,7 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
 			UIAlertController *result = [UIAlertController alertControllerWithTitle:title
 				message:error ?: @"The server accepted the sync key." preferredStyle:UIAlertControllerStyleAlert];
 			[result addAction:[UIAlertAction actionWithTitle:TGLoc(@"OK") style:UIAlertActionStyleDefault handler:^(UIAlertAction *ok) {
-				if (error) return;
-				[network syncNow];
-				[network checkForUpdate];
+				if (!error) [network syncNow];
 			}]];
 			[self presentViewController:result animated:YES completion:nil];
 		}];
@@ -1085,10 +1005,7 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
                                                             object:switchKey];
     }
     if (section == REACTION_GLOW) [self updateGlowPreview];
-    if (section == NETWORK && sender.isOn) {
-        if (row == NETWORK_AUTO_SYNC) [[FGNetwork shared] syncNow];
-        else [[FGNetwork shared] checkForUpdate];
-    }
+    if (section == NETWORK && sender.isOn) [[FGNetwork shared] syncNow];
 }
 
 - (NSString *)switchKeyForIndexPath:(NSIndexPath *)indexPath {
@@ -1146,9 +1063,7 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
         case REACTION_GLOW:
             return indexPath.row == 0 ? TGExtraReactionGlowKey : nil;
         case NETWORK:
-            if (indexPath.row == NETWORK_AUTO_SYNC) return FGNetworkAutoSyncKey;
-            if (indexPath.row == NETWORK_AUTO_UPDATE) return FGNetworkAutoUpdateKey;
-            return nil;
+            return indexPath.row == NETWORK_AUTO_SYNC ? FGNetworkAutoSyncKey : nil;
         default:
             return nil;
     }
