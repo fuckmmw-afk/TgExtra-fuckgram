@@ -47,6 +47,20 @@ MAX_FINGERPRINT_BYTES = 8 * 1024 * 1024
 OTA_KEEP = 3
 MAX_CHUNK_BYTES = 64 * 1024 * 1024  # Cloudflare caps a request body at 100 MB
 UPLOAD_NAME = re.compile(r'[A-Za-z0-9._-]{1,120}')
+INSTALL_PAGE = '''<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Установка Telegram</title>
+<style>
+ body{font:17px -apple-system,system-ui,sans-serif;margin:0;padding:24px 16px;background:#f2f2f7;color:#000}
+ .card{background:#fff;border-radius:12px;padding:16px;max-width:520px;margin:0 auto}
+ h1{font-size:22px;margin:0 0 8px} p{color:#6c6c70;margin:0 0 16px}
+ a{display:block;text-align:center;padding:12px;border-radius:10px;background:#007aff;color:#fff;text-decoration:none}
+</style></head><body><div class="card">
+<h1>{title}</h1>
+<p>Установится поверх текущего Telegram, данные сохранятся.</p>
+<a href="{link}">Установить</a>
+</div></body></html>'''
 UPLOAD_PAGE = '''<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -306,7 +320,7 @@ class Handler(BaseHTTPRequestHandler):
         route, query = self.route()
         if route == '/ping':
             return self.reply(200, {'ok': True, 'server_time': now_iso()})
-        match = re.fullmatch(r'/ota/([0-9a-f]{40})/(manifest\.plist|app\.ipa)', route or '')
+        match = re.fullmatch(r'/ota/([0-9a-f]{40})/(manifest\.plist|app\.ipa|install)', route or '')
         if match:  # fetched by iOS itself, which cannot send the key: the token is the secret
             return self.send_ota(*match.groups())
         if route == '/uploader':
@@ -390,9 +404,17 @@ class Handler(BaseHTTPRequestHandler):
         if name == 'app.ipa':
             return self.stream(os.path.join(folder, 'app.ipa'))
         import ota_builder
-        data = ota_builder.install_manifest(build, '%s/api/v1/ota/%s/app.ipa' % (PUBLIC_URL, token))
+        if name == 'install':  # https page for links that cannot be itms-services (Telegram, Safari)
+            manifest_url = '%s/api/v1/ota/%s/manifest.plist' % (PUBLIC_URL, token)
+            link = 'itms-services://?action=download-manifest&url=' + urllib.parse.quote(manifest_url, safe='')
+            data = INSTALL_PAGE.replace('{link}', link).replace(
+                '{title}', 'Telegram %s + Fuckgram %s' % (build['bundle_version'], build['tweak_version'])).encode()
+            content_type = 'text/html; charset=utf-8'
+        else:
+            data = ota_builder.install_manifest(build, '%s/api/v1/ota/%s/app.ipa' % (PUBLIC_URL, token))
+            content_type = 'text/xml'
         self.send_response(200)
-        self.send_header('Content-Type', 'text/xml')
+        self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
         self.end_headers()
