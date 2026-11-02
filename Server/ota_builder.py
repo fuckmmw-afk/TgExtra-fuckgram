@@ -7,6 +7,11 @@ fuckgram.dylib lies and which profile is embedded. The builder reproduces
 that install on the base IPA with the newest CI build of the tweak and signs
 it with the owner's certificate, so bundle ids, app groups and extensions
 stay exactly as the signer made them (notifications depend on that).
+
+Signing is done by zsign (github.com/zhlynn/zsign), the engine of common
+on-device signers: entitlements go only to the app and extension
+executables, frameworks and dylibs get none. ldid gave every framework the
+app's entitlements; such an app installed but crashed on launch.
 """
 import base64, hashlib, json, os, plistlib, re, shutil, stat, struct, subprocess, tempfile, zipfile
 
@@ -36,15 +41,6 @@ def slices(data):
             return [struct.unpack_from('>iiIII', data, 8 + i * 20)[2] for i in range(count)]
         return [struct.unpack_from('>iiQQII', data, 8 + i * 32)[2] for i in range(count)]
     return [0]
-
-
-def is_macho(path):
-    try:
-        with open(path, 'rb') as f:
-            head = f.read(4)
-    except OSError:
-        return False
-    return len(head) == 4 and (struct.unpack('<I', head)[0] == 0xFEEDFACF or struct.unpack('>I', head)[0] in FAT_MAGICS)
 
 
 def commands(data, base):
@@ -157,28 +153,6 @@ def unpack(ipa, dest):
             os.chmod(target, (mode & 0o777) or 0o644)
 
 
-def pack(root, output):
-    with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED, compresslevel=5) as archive:
-        for folder, dirs, files in os.walk(os.path.join(root, 'Payload')):
-            dirs.sort()
-            for name in sorted(dirs) + sorted(files):
-                full = os.path.join(folder, name)
-                rel = os.path.relpath(full, root)
-                if os.path.islink(full):
-                    entry = zipfile.ZipInfo(rel)
-                    entry.external_attr = (stat.S_IFLNK | 0o777) << 16
-                    archive.writestr(entry, os.readlink(full))
-                elif os.path.isdir(full):
-                    entry = zipfile.ZipInfo(rel + '/')
-                    entry.external_attr = (stat.S_IFDIR | 0o755) << 16 | 0x10
-                    archive.writestr(entry, b'')
-                else:
-                    entry = zipfile.ZipInfo.from_file(full, rel)
-                    entry.compress_type = zipfile.ZIP_DEFLATED
-                    with open(full, 'rb') as src, archive.open(entry, 'w') as dst:
-                        shutil.copyfileobj(src, dst, 1 << 20)
-
-
 def bundle_files(app):
     result = set()
     for folder, _, files in os.walk(app):
@@ -195,7 +169,7 @@ def reproducible(rel, written):
             or name == DYLIB or rel in written)
 
 
-def build(fingerprint, *, data_dir, p12, password, profile, ldid, log):
+def build(fingerprint, *, data_dir, p12, password, profile, zsign, log):
     """Returns (ipa path, manifest dict). `log(step)` reports progress."""
     app_fp = fingerprint['bundles'][0]
     info = plistlib.loads(base64.b64decode(app_fp['info_plist']))
@@ -262,23 +236,20 @@ def build(fingerprint, *, data_dir, p12, password, profile, ldid, log):
         ents = os.path.join(work, 'entitlements.plist')
         with open(ents, 'w') as f:
             f.write(entitlements.pop())
-        for folder, _, files in os.walk(app):  # loose libraries ldid would leave unsigned
-            for name in files:
-                full = os.path.join(folder, name)
-                if name.endswith('.dylib') and is_macho(full):
-                    subprocess.run([ldid, '-S', '-K' + p12] + (['-U' + password] if password else []) + [full],
-                                   check=True, capture_output=True)
-        result = subprocess.run([ldid, '-S' + ents, '-K' + p12] + (['-U' + password] if password else []) + [app],
-                                capture_output=True, text=True)
-        if result.returncode != 0:
-            raise BuildError('signing failed: %s' % (result.stderr or result.stdout).strip()[:300])
+        signed = os.path.join(work, 'signed.ipa')
+        command = [zsign, '-f', '-q', '-k', p12, '-m', profile, '-e', ents, '-z', '5',
+                   '-t', os.path.join(work, 'zsign-tmp'), '-o', signed]
+        if password:
+            command[4:4] = ['-p', password]
+        result = subprocess.run(command + [app], capture_output=True, text=True, cwd=work)
+        if result.returncode != 0 or not os.path.isfile(signed):
+            raise BuildError('signing failed: %s' % (result.stderr or result.stdout).strip()[-400:])
 
-        log('Packing')
         token = hashlib.sha256(os.urandom(32)).hexdigest()[:40]
         out_dir = os.path.join(data_dir, 'ota', token)
         os.makedirs(out_dir)
         ipa = os.path.join(out_dir, 'app.ipa')
-        pack(work, ipa)
+        shutil.move(signed, ipa)
         manifest = {
             'token': token,
             'run': run,

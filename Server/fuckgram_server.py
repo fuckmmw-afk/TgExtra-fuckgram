@@ -39,6 +39,7 @@ DATA = os.environ.get('FUCKGRAM_DATA', '/var/lib/fuckgram')
 PUBLIC_URL = os.environ.get('FUCKGRAM_PUBLIC_URL', 'https://fuckmmw.space/fuckgram')
 PREFIX = '/fuckgram/api/v1'
 LDID = os.environ.get('FUCKGRAM_LDID', '/root/theos/toolchain/linux/iphone/bin/ldid')
+ZSIGN = os.environ.get('FUCKGRAM_ZSIGN', '/usr/local/bin/zsign')
 CORE_NAME = 'FuckgramCore.dylib'
 MAX_SETTINGS_BYTES = 256 * 1024
 MAX_DIAGNOSTICS_BYTES = 8 * 1024 * 1024
@@ -105,6 +106,8 @@ def run_ota_job(job_id, fingerprint, force):
         profile = path('signing.mobileprovision')
         if not cfg.get('p12') or not os.path.isfile(profile):
             raise ota_builder.BuildError('signing identity or profile missing on the server (set-p12, set-profile)')
+        if not os.access(ZSIGN, os.X_OK):
+            raise ota_builder.BuildError('zsign is not installed on the server (%s)' % ZSIGN)
         with build_lock:
             log('Checking for a newer tweak')
             os.makedirs(path('ota'), exist_ok=True)
@@ -115,7 +118,7 @@ def run_ota_job(job_id, fingerprint, force):
                 return
             _, manifest = ota_builder.build(fingerprint, data_dir=DATA, p12=cfg['p12'],
                                             password=cfg.get('p12_password', ''), profile=profile,
-                                            ldid=LDID, log=log)
+                                            zsign=ZSIGN, log=log)
             prune_ota()
         token = manifest['token']
         manifest_url = '%s/api/v1/ota/%s/manifest.plist' % (PUBLIC_URL, token)
