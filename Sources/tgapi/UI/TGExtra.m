@@ -329,7 +329,8 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
     NETWORK_CORE = 3,
     NETWORK_UPDATE = 4,
     NETWORK_AUTO_UPDATE = 5,
-    NETWORK_REVERT = 6,
+    NETWORK_DIAGNOSE = 6,
+    NETWORK_REVERT = 7,
 };
 
 // Fuckgram's own sections are shown first; the TGExtra sections follow in
@@ -373,7 +374,7 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
         case REACTION_GLOW:
            return 4;
         case NETWORK:
-           return [FGNetwork shared].canRevertToBundled ? 7 : 6;
+           return [FGNetwork shared].canRevertToBundled ? 8 : 7;
 		default:
 		   return 0;
 	}
@@ -904,6 +905,11 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
 				cell.accessoryView = spinner;
 			}
 			break;
+		case NETWORK_DIAGNOSE:
+			cell.imageView.image = [UIImage systemImageNamed:@"stethoscope"];
+			cell.textLabel.text = @"Diagnose update loading";
+			cell.detailTextLabel.text = @"Checks whether iOS accepts downloaded code and sends the report to the server.";
+			break;
 		case NETWORK_REVERT:
 			cell.imageView.image = [UIImage systemImageNamed:@"arrow.uturn.backward"];
 			cell.imageView.tintColor = [UIColor systemRedColor];
@@ -932,6 +938,22 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
 			else if (network.updateState == FGUpdateStateInstalled) [self applyChanges];
 			else [network checkForUpdate];
 			break;
+		case NETWORK_DIAGNOSE: {
+			UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Diagnosing…"
+				message:nil preferredStyle:UIAlertControllerStyleAlert];
+			[self presentViewController:progress animated:YES completion:nil];
+			[network diagnoseUpdateLoading:^(NSString *summary) {
+				dispatch_async(dispatch_get_main_queue(), ^{
+					[progress dismissViewControllerAnimated:YES completion:^{
+						UIAlertController *result = [UIAlertController alertControllerWithTitle:@"Diagnostics"
+							message:summary preferredStyle:UIAlertControllerStyleAlert];
+						[result addAction:[UIAlertAction actionWithTitle:TGLoc(@"OK") style:UIAlertActionStyleDefault handler:nil]];
+						[self presentViewController:result animated:YES completion:nil];
+					}];
+				});
+			}];
+			break;
+		}
 		case NETWORK_REVERT: {
 			UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Use bundled core?"
 				message:@"The downloaded update is removed. Telegram restarts with the core that came with the IPA."

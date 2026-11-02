@@ -3,6 +3,7 @@
 #import <objc/message.h>
 #import "FGNetwork.h"
 #import "FGServerKey.h"
+#import "FGDiagnostics.h"
 #import "../Constants.h"
 #import "../UI/TGExtraFeatures.h"
 #import "../Core/FGCoreGate.h"
@@ -570,6 +571,82 @@ didFinishDownloadingToURL:(NSURL *)location {
     BOOL running = [self.coreSource isEqualToString:@"downloaded"];
     [self setUpdate:FGUpdateStateIdle status:running ? @"Bundled core selected. Restart Telegram to apply."
                                                      : @"Using the bundled core"];
+}
+
+#pragma mark - Diagnostics
+
+- (void)diagnoseUpdateLoading:(void (^)(NSString *summary))completion {
+    if (!self.isConfigured) return completion(@"Set the server and sync key first.");
+    NSURL *folder = [FGNetwork.coreDirectory.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"diag" isDirectory:YES];
+    NSFileManager *files = NSFileManager.defaultManager;
+    [files removeItemAtURL:folder error:NULL];
+    [files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:NULL];
+    [self send:[self requestForPath:@"/diag"] completion:^(NSDictionary *json, NSInteger status, NSString *error) {
+        if (error) return completion(error);
+        NSArray *names = [json[@"files"] isKindOfClass:NSArray.class] ? json[@"files"] : @[];
+        dispatch_group_t group = dispatch_group_create();
+        for (NSString *name in names) {
+            if (![name isKindOfClass:NSString.class] || [name containsString:@"/"]) continue;
+            dispatch_group_enter(group);
+            NSURLRequest *request = [self requestForPath:[@"/diag/" stringByAppendingString:name]];
+            [[self->_session downloadTaskWithRequest:request completionHandler:^(NSURL *location, NSURLResponse *response, NSError *taskError) {
+                if (location) [files moveItemAtURL:location toURL:[folder URLByAppendingPathComponent:name] error:NULL];
+                dispatch_group_leave(group);
+            }] resume];
+        }
+        dispatch_group_notify(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            [self finishDiagnostics:folder names:names completion:completion];
+        });
+    }];
+}
+
+- (void)finishDiagnostics:(NSURL *)folder names:(NSArray *)names completion:(void (^)(NSString *summary))completion {
+    NSMutableArray *reports = [NSMutableArray array];
+    // The injected dylib, signed by the user's signer: in the app bundle and
+    // as a copy in the data folder, where downloaded cores live.
+    NSString *injected = FGInjectedImagePath();
+    if (injected) {
+        NSMutableDictionary *original = [FGSignatureReport(injected, NO) mutableCopy];
+        original[@"file"] = @"injected (app bundle)";
+        [reports addObject:original];
+        NSURL *copy = [folder URLByAppendingPathComponent:@"injected-copy.dylib"];
+        [NSFileManager.defaultManager copyItemAtURL:[NSURL fileURLWithPath:injected] toURL:copy error:NULL];
+        [reports addObject:FGSignatureReport(copy.path, YES)];
+    }
+    long long pending = [self readCoreFile:@"current"].longLongValue;
+    if (pending > 0) {
+        NSURL *core = [[FGNetwork.coreDirectory URLByAppendingPathComponent:@(pending).stringValue]
+                       URLByAppendingPathComponent:@"FuckgramCore.dylib"];
+        if ([NSFileManager.defaultManager fileExistsAtPath:core.path]) {
+            NSMutableDictionary *report = [FGSignatureReport(core.path, NO) mutableCopy];
+            report[@"file"] = [NSString stringWithFormat:@"downloaded core %lld", pending];
+            [reports addObject:report];
+        }
+    }
+    for (NSString *name in names) {
+        NSString *file = [folder URLByAppendingPathComponent:name].path;
+        if ([NSFileManager.defaultManager fileExistsAtPath:file]) [reports addObject:FGSignatureReport(file, NO)];
+    }
+
+    NSMutableArray *lines = [NSMutableArray array];
+    for (NSDictionary *report in reports) {
+        NSMutableArray *verdicts = [NSMutableArray array];
+        for (NSDictionary *slice in report[@"slices"]) {
+            [verdicts addObject:[NSString stringWithFormat:@"%@: %@", [slice[@"cpusubtype"] intValue] == 2 ? @"arm64e" : @"arm64",
+                                 slice[@"addsigs"] ?: slice[@"error"]]];
+        }
+        [lines addObject:[NSString stringWithFormat:@"%@ — %@", report[@"file"],
+                          verdicts.count ? [verdicts componentsJoinedByString:@", "] : report[@"error"]]];
+    }
+    NSMutableURLRequest *request = [self requestForPath:@"/diagnostics"];
+    request.HTTPMethod = @"PUT";
+    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    request.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"process": FGProcessInfo(), @"reports": reports}
+                                                       options:0 error:NULL];
+    [self send:request completion:^(NSDictionary *json, NSInteger status, NSString *error) {
+        NSString *upload = error ? [@"Report upload failed: " stringByAppendingString:error] : @"Report sent to the server.";
+        completion([[lines componentsJoinedByString:@"\n\n"] stringByAppendingFormat:@"\n\n%@", upload]);
+    }];
 }
 
 #pragma mark - Startup

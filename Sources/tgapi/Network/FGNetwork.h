@@ -49,4 +49,8 @@ typedef NS_ENUM(NSInteger, FGUpdateState) {
 - (void)checkForUpdate;
 - (void)installUpdate;
 - (void)revertToBundledCore;
+// Checks whether iOS accepts code signatures of files in the app's data
+// folder (test files from the server, a copy of the injected dylib, the
+// downloaded core), uploads the report and returns a short summary.
+- (void)diagnoseUpdateLoading:(void (^)(NSString *summary))completion;
 @end

@@ -33,6 +33,7 @@ PREFIX = '/fuckgram/api/v1'
 LDID = os.environ.get('FUCKGRAM_LDID', '/root/theos/toolchain/linux/iphone/bin/ldid')
 CORE_NAME = 'FuckgramCore.dylib'
 MAX_SETTINGS_BYTES = 256 * 1024
+MAX_DIAGNOSTICS_BYTES = 8 * 1024 * 1024
 # Embedded by the core build: "FGCORE-BUILD:<n>;VERSION:<v>;ABI:<n>;"
 BUILD_MARKER = re.compile(rb'FGCORE-BUILD:(\d+);VERSION:([^;\0]{1,32});ABI:(\d+);')
 
@@ -218,6 +219,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, load_json(path('settings.json'), {'revision': 0, 'settings': {}}))
         if route == '/core/latest':
             return self.core_latest(query)
+        if route == '/diag':
+            folder = path('diag')
+            names = sorted(n for n in os.listdir(folder) if not n.startswith('.')) if os.path.isdir(folder) else []
+            return self.reply(200, {'files': names})
+        if route.startswith('/diag/'):
+            name = route[len('/diag/'):]
+            if re.fullmatch(r'[A-Za-z0-9._-]+', name) and not name.startswith('.') and os.path.isfile(path('diag', name)):
+                return self.stream(path('diag', name))
+            return self.reply(404, {'error': 'no such file'})
         match = re.fullmatch(r'/core/(\d+)/' + re.escape(CORE_NAME), route)
         if match:
             return self.send_core(match.group(1))
@@ -225,6 +235,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         route, _ = self.route()
+        if route == '/diagnostics':
+            return self.store_diagnostics()
         if route != '/settings':
             return self.reply(404, {'error': 'not found'})
         if not self.authorized():
@@ -251,6 +263,21 @@ class Handler(BaseHTTPRequestHandler):
             }
             save_json(path('settings.json'), stored)
         self.reply(200, stored)
+
+    # Reports from "Diagnose update loading" in the Network menu.
+    def store_diagnostics(self):
+        if not self.authorized():
+            return
+        length = int(self.headers.get('Content-Length') or 0)
+        if length <= 0 or length > MAX_DIAGNOSTICS_BYTES:
+            return self.reply(413, {'error': 'body too large or empty'})
+        try:
+            report = json.loads(self.rfile.read(length))
+        except ValueError:
+            return self.reply(400, {'error': 'invalid JSON'})
+        name = time.strftime('%Y%m%d-%H%M%S') + '.json'
+        save_json(path('diagnostics', name), report)
+        self.reply(200, {'stored': name})
 
     def core_latest(self, query):
         def arg(name, default=''):
