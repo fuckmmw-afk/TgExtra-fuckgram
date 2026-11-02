@@ -371,6 +371,17 @@ class Handler(BaseHTTPRequestHandler):
         threading.Thread(target=run_ota_job, args=(job_id, fingerprint, bool(body.get('force'))), daemon=True).start()
         self.reply(200, jobs[job_id])
 
+    # The iOS installer checks the IPA with HEAD before downloading it.
+    def do_HEAD(self):
+        route, _ = self.route()
+        match = re.fullmatch(r'/ota/([0-9a-f]{40})/app\.ipa', route or '')
+        if not match:
+            return self.reply(404, {'error': 'not found'})
+        target = path('ota', match.group(1), 'app.ipa')
+        if not os.path.isfile(target):
+            return self.reply(404, {'error': 'no such build'})
+        self.stream(target)
+
     def send_ota(self, token, name):
         folder = path('ota', token)
         build = load_json(os.path.join(folder, 'build.json'), None)
@@ -519,6 +530,8 @@ class Handler(BaseHTTPRequestHandler):
         if attachment:
             self.send_header('Content-Disposition', 'attachment; filename="%s"' % attachment)
         self.end_headers()
+        if self.command == 'HEAD':
+            return
         with open(target, 'rb') as f:
             shutil.copyfileobj(f, self.wfile, 1 << 20)
 

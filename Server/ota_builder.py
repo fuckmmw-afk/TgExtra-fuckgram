@@ -212,9 +212,11 @@ def build(fingerprint, *, data_dir, p12, password, profile, zsign, log):
                 raise BuildError('bundle %s is missing in the base IPA' % bundle['path'])
             with open(os.path.join(folder, 'Info.plist'), 'wb') as f:
                 f.write(base64.b64decode(bundle['info_plist']))
-            if bundle.get('has_profile'):
-                with open(os.path.join(folder, 'embedded.mobileprovision'), 'wb') as f:
-                    f.write(profile_bytes)
+            # installd strips embedded.mobileprovision from installed bundles, so
+            # the phone cannot tell where it was; zsign -m puts it in the app.
+            stale = os.path.join(folder, 'embedded.mobileprovision')
+            if os.path.exists(stale):
+                os.remove(stale)
 
         log('Injecting fuckgram.dylib')
         for rel in fingerprint['dylib_locations']:
@@ -237,13 +239,15 @@ def build(fingerprint, *, data_dir, p12, password, profile, zsign, log):
         with open(ents, 'w') as f:
             f.write(entitlements.pop())
         signed = os.path.join(work, 'signed.ipa')
-        command = [zsign, '-f', '-q', '-k', p12, '-m', profile, '-e', ents, '-z', '5',
-                   '-t', os.path.join(work, 'zsign-tmp'), '-o', signed]
+        scratch = os.path.join(work, 'zsign-tmp')  # zsign refuses a missing temp folder
+        os.makedirs(scratch)
+        command = [zsign, '-f', '-k', p12, '-m', profile, '-e', ents, '-z', '5', '-t', scratch, '-o', signed]
         if password:
             command[4:4] = ['-p', password]
         result = subprocess.run(command + [app], capture_output=True, text=True, cwd=work)
         if result.returncode != 0 or not os.path.isfile(signed):
-            raise BuildError('signing failed: %s' % (result.stderr or result.stdout).strip()[-400:])
+            output = re.sub(r'\x1b\[[0-9;]*m', '', result.stderr + result.stdout).strip()
+            raise BuildError('signing failed: %s' % output[-400:])
 
         token = hashlib.sha256(os.urandom(32)).hexdigest()[:40]
         out_dir = os.path.join(data_dir, 'ota', token)
