@@ -4,6 +4,7 @@
 #import "Headers.h"
 #import "TGExtraFeatures.h"
 #import "FuckgramHeaderImage.h"
+#import "../Network/FGNetwork.h"
 
 #define TGLoc(key) [TGExtraLocalization localizedStringForKey:(key)]
 
@@ -189,6 +190,16 @@ static const CGFloat kPreviewPillHeight = 30.0;
                                              selector:@selector(didChangeFakeLocation)
                                                  name:@"TGExtraLocationChanged"
                                                object:nil];
+
+	[[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(didChangeNetworkState)
+                                                 name:FGNetworkStateChangedNotification
+                                               object:nil];
+}
+
+- (void)didChangeNetworkState {
+	NSIndexSet *section = [NSIndexSet indexSetWithIndex:[self displaySection:NETWORK]];
+	[self.tableView reloadSections:section withRowAnimation:UITableViewRowAnimationNone];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -308,6 +319,17 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 	CREDITS = 6,
     EXTENSIONS = 7,
     REACTION_GLOW = 8,
+    NETWORK = 9,
+};
+
+typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
+    NETWORK_SERVER = 0,
+    NETWORK_SYNC = 1,
+    NETWORK_AUTO_SYNC = 2,
+    NETWORK_CORE = 3,
+    NETWORK_UPDATE = 4,
+    NETWORK_AUTO_UPDATE = 5,
+    NETWORK_REVERT = 6,
 };
 
 // Fuckgram's own sections are shown first; the TGExtra sections follow in
@@ -315,17 +337,19 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 - (NSInteger)logicalSection:(NSInteger)section {
 	if (section == 0) return REACTION_GLOW;
 	if (section == 1) return EXTENSIONS;
-	return section - 2;
+	if (section == 2) return NETWORK;
+	return section - 3;
 }
 
 - (NSInteger)displaySection:(NSInteger)section {
 	if (section == REACTION_GLOW) return 0;
 	if (section == EXTENSIONS) return 1;
-	return section + 2;
+	if (section == NETWORK) return 2;
+	return section + 3;
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 9;
+    return 10;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
@@ -348,6 +372,8 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
            return 3;
         case REACTION_GLOW:
            return 4;
+        case NETWORK:
+           return [FGNetwork shared].canRevertToBundled ? 7 : 6;
 		default:
 		   return 0;
 	}
@@ -375,6 +401,8 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
            return @"Fuckgram";
         case REACTION_GLOW:
            return @"Reaction glow";
+        case NETWORK:
+           return @"Network";
 		default:
 		   return nil;
 	}
@@ -406,6 +434,10 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 
 	if (indexPath.section == REACTION_GLOW && indexPath.row > 0) {
 		return [self glowCellForRow:indexPath.row tableView:tableView];
+	}
+	if (indexPath.section == NETWORK && indexPath.row != NETWORK_AUTO_SYNC &&
+	    indexPath.row != NETWORK_AUTO_UPDATE) {
+		return [self networkCellForRow:indexPath.row tableView:tableView];
 	}
 
 	if (indexPath.section == 0) { // GHOST MOODE
@@ -707,7 +739,8 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 	}
 
 
-    if (indexPath.section == EXTENSIONS || indexPath.section == REACTION_GLOW) {
+    if (indexPath.section == EXTENSIONS || indexPath.section == REACTION_GLOW ||
+        indexPath.section == NETWORK) {
         cell = [self switchCellFromTableView:tableView];
         cell.imageView.image = nil;
         NSArray *titles = @[@"Allow explicit content", @"Use iPhone mic", @"Never stop music"];
@@ -717,6 +750,12 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
         if (indexPath.section == REACTION_GLOW) {
             cell.textLabel.text = @"Reaction glow";
             cell.detailTextLabel.text = @"Replaces the reaction pill with a color halo around the icon.";
+        } else if (indexPath.section == NETWORK) {
+            BOOL sync = indexPath.row == NETWORK_AUTO_SYNC;
+            cell.textLabel.text = sync ? @"Sync automatically" : @"Install updates automatically";
+            cell.detailTextLabel.text = sync
+                ? @"Downloads settings on launch and uploads them a few seconds after a change."
+                : @"Downloads and installs new tweak versions in the background. They apply on the next launch.";
         } else {
             cell.textLabel.text = titles[indexPath.row];
             cell.detailTextLabel.text = details[indexPath.row];
@@ -808,6 +847,163 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 	}
 }
 
+# pragma mark - Network
+
+- (UITableViewCell *)networkCellForRow:(NSInteger)row tableView:(UITableView *)tableView {
+	UITableViewCell *cell = [self normalCellFromTableView:tableView];
+	FGNetwork *network = [FGNetwork shared];
+	cell.accessoryView = nil;
+	cell.accessoryType = UITableViewCellAccessoryNone;
+	cell.textLabel.textColor = [UIColor labelColor];
+	cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+	cell.imageView.tintColor = [UIColor systemBlueColor];
+	cell.textLabel.numberOfLines = 0;
+	cell.detailTextLabel.numberOfLines = 0;
+	switch (row) {
+		case NETWORK_SERVER: {
+			NSString *host = [NSURL URLWithString:network.serverURL].host ?: network.serverURL;
+			cell.imageView.image = [UIImage systemImageNamed:@"server.rack"];
+			cell.textLabel.text = @"Server";
+			cell.detailTextLabel.text = network.isConfigured ? host : [host stringByAppendingString:@" · no sync key"];
+			cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+			break;
+		}
+		case NETWORK_SYNC:
+			cell.imageView.image = [UIImage systemImageNamed:@"arrow.triangle.2.circlepath"];
+			cell.textLabel.text = @"Sync settings";
+			cell.detailTextLabel.text = network.syncStatus;
+			if (network.syncState == FGSyncStateConflict || network.syncState == FGSyncStateFailed) {
+				cell.detailTextLabel.textColor = [UIColor systemRedColor];
+			}
+			if (network.syncState == FGSyncStateBusy) {
+				UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+				[spinner startAnimating];
+				cell.accessoryView = spinner;
+			}
+			break;
+		case NETWORK_CORE: {
+			cell.imageView.image = [UIImage systemImageNamed:@"shippingbox"];
+			cell.textLabel.text = @"Tweak core";
+			NSString *error = network.loaderError;
+			cell.detailTextLabel.text = error ? [NSString stringWithFormat:@"%@\n%@", network.coreDescription, error]
+			                                  : network.coreDescription;
+			if (error) cell.detailTextLabel.textColor = [UIColor systemOrangeColor];
+			break;
+		}
+		case NETWORK_UPDATE:
+			cell.imageView.image = [UIImage systemImageNamed:@"arrow.down.circle"];
+			cell.textLabel.text = network.updateState == FGUpdateStateInstalled ? @"Restart to update" : @"Check for updates";
+			cell.detailTextLabel.text = network.updateStatus;
+			if (network.updateState == FGUpdateStateFailed) cell.detailTextLabel.textColor = [UIColor systemRedColor];
+			if (network.updateState == FGUpdateStateAvailable || network.updateState == FGUpdateStateInstalled) {
+				cell.textLabel.textColor = [UIColor systemBlueColor];
+			}
+			if (network.updateState == FGUpdateStateChecking || network.updateState == FGUpdateStateDownloading) {
+				UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+				[spinner startAnimating];
+				cell.accessoryView = spinner;
+			}
+			break;
+		case NETWORK_REVERT:
+			cell.imageView.image = [UIImage systemImageNamed:@"arrow.uturn.backward"];
+			cell.imageView.tintColor = [UIColor systemRedColor];
+			cell.textLabel.text = @"Use bundled core";
+			cell.textLabel.textColor = [UIColor systemRedColor];
+			cell.detailTextLabel.text = @"Drops the downloaded core and goes back to the one inside the IPA.";
+			break;
+	}
+	return cell;
+}
+
+- (void)didSelectNetworkRow:(NSInteger)row {
+	FGNetwork *network = [FGNetwork shared];
+	switch (row) {
+		case NETWORK_SERVER:
+			[self showServerSettings];
+			break;
+		case NETWORK_SYNC:
+			if (network.syncState == FGSyncStateConflict) [self showSyncConflict];
+			else if (!network.isConfigured) [self showServerSettings];
+			else [network syncNow];
+			break;
+		case NETWORK_UPDATE:
+			if (!network.isConfigured) [self showServerSettings];
+			else if (network.updateState == FGUpdateStateAvailable) [network installUpdate];
+			else if (network.updateState == FGUpdateStateInstalled) [self applyChanges];
+			else [network checkForUpdate];
+			break;
+		case NETWORK_REVERT: {
+			UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Use bundled core?"
+				message:@"The downloaded update is removed. Telegram restarts with the core that came with the IPA."
+				preferredStyle:UIAlertControllerStyleAlert];
+			[alert addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
+			[alert addAction:[UIAlertAction actionWithTitle:@"Use bundled" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+				[network revertToBundledCore];
+				[self.tableView reloadData];
+			}]];
+			[self presentViewController:alert animated:YES completion:nil];
+			break;
+		}
+	}
+}
+
+- (void)showServerSettings {
+	FGNetwork *network = [FGNetwork shared];
+	UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Server"
+		message:@"Server address and the sync key printed by `fuckgram_server.py init`."
+		preferredStyle:UIAlertControllerStyleAlert];
+	[alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+		field.placeholder = @"https://fuckmmw.space/fuckgram";
+		field.text = network.serverURL;
+		field.keyboardType = UIKeyboardTypeURL;
+		field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+		field.autocorrectionType = UITextAutocorrectionTypeNo;
+	}];
+	[alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+		field.placeholder = @"Sync key (fg_…)";
+		field.text = network.syncKey;
+		field.secureTextEntry = YES;
+		field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+		field.autocorrectionType = UITextAutocorrectionTypeNo;
+	}];
+	[alert addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
+	[alert addAction:[UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+		network.serverURL = alert.textFields[0].text;
+		network.syncKey = alert.textFields[1].text;
+		[self.tableView reloadData];
+		if (!network.isConfigured) return;
+		[network testConnection:^(NSString *error) {
+			NSString *title = error ? @"Connection failed" : @"Connected";
+			UIAlertController *result = [UIAlertController alertControllerWithTitle:title
+				message:error ?: @"The server accepted the sync key." preferredStyle:UIAlertControllerStyleAlert];
+			[result addAction:[UIAlertAction actionWithTitle:TGLoc(@"OK") style:UIAlertActionStyleDefault handler:^(UIAlertAction *ok) {
+				if (error) return;
+				[network syncNow];
+				[network checkForUpdate];
+			}]];
+			[self presentViewController:result animated:YES completion:nil];
+		}];
+	}]];
+	[self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)showSyncConflict {
+	FGNetwork *network = [FGNetwork shared];
+	UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Settings differ"
+		message:@"Settings were changed on this device and on the server since the last sync. Which copy should win?"
+		preferredStyle:UIAlertControllerStyleActionSheet];
+	[sheet addAction:[UIAlertAction actionWithTitle:@"Upload this device's settings" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+		[network resolveConflictByUploading:YES];
+	}]];
+	[sheet addAction:[UIAlertAction actionWithTitle:@"Download server settings" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+		[network resolveConflictByUploading:NO];
+		[self.tableView reloadData];
+	}]];
+	[sheet addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
+	sheet.popoverPresentationController.sourceView = self.view;
+	[self presentViewController:sheet animated:YES completion:nil];
+}
+
 # pragma mark - UITableViewDelegate
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -824,6 +1020,10 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 		if (indexPath.row == 1) {
 			[self showLocationSelector];
 		}
+	}
+
+	if (indexPath.section == NETWORK) {
+		[self didSelectNetworkRow:indexPath.row];
 	}
 
 	if (indexPath.section == LANGUAGE) { // Language
@@ -863,6 +1063,10 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
                                                             object:switchKey];
     }
     if (section == REACTION_GLOW) [self updateGlowPreview];
+    if (section == NETWORK && sender.isOn) {
+        if (row == NETWORK_AUTO_SYNC) [[FGNetwork shared] syncNow];
+        else [[FGNetwork shared] checkForUpdate];
+    }
 }
 
 - (NSString *)switchKeyForIndexPath:(NSIndexPath *)indexPath {
@@ -919,6 +1123,10 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
             }
         case REACTION_GLOW:
             return indexPath.row == 0 ? TGExtraReactionGlowKey : nil;
+        case NETWORK:
+            if (indexPath.row == NETWORK_AUTO_SYNC) return FGNetworkAutoSyncKey;
+            if (indexPath.row == NETWORK_AUTO_UPDATE) return FGNetworkAutoUpdateKey;
+            return nil;
         default:
             return nil;
     }
@@ -1021,6 +1229,7 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
     [[NSNotificationCenter defaultCenter] removeObserver:self name:@"LanguageChangedNotification" object:nil];
 
 	[[NSNotificationCenter defaultCenter] removeObserver:self name:@"TGExtraLocationChanged" object:nil];
+	[[NSNotificationCenter defaultCenter] removeObserver:self name:FGNetworkStateChangedNotification object:nil];
 
 }
 
