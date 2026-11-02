@@ -45,6 +45,7 @@ static NSArray<NSString *> *FGSyncedKeys(void) {
         FAKE_LONGITUDE_KEY, FILE_PICKER_FIX_KEY, @"TGExtraLanguage", TGExtraReactionGlowKey,
         TGExtraReactionGlowSizeKey, TGExtraReactionGlowBrightnessKey,
         @"TGExtraAllowExplicitContent", TGExtraUseIPhoneMicKey, TGExtraNeverStopMusicKey,
+        TGExtraCopyEverythingKey,
     ];
 }
 

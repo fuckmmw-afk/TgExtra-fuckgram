@@ -8,6 +8,7 @@ FOUNDATION_EXPORT NSString *const TGExtraReactionGlowSizeKey;
 FOUNDATION_EXPORT NSString *const TGExtraReactionGlowBrightnessKey;
 FOUNDATION_EXPORT NSString *const TGExtraUseIPhoneMicKey;
 FOUNDATION_EXPORT NSString *const TGExtraNeverStopMusicKey;
+FOUNDATION_EXPORT NSString *const TGExtraCopyEverythingKey;
 FOUNDATION_EXPORT NSString *const TGExtraFeaturesChangedNotification;
 FOUNDATION_EXPORT BOOL TGExtraReactionGlowEnabled(void);
 FOUNDATION_EXPORT BOOL TGExtraFeatureEnabled(NSString *key);

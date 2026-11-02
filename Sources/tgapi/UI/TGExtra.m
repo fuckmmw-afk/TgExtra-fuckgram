@@ -366,7 +366,7 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
 		case CREDITS:
 		   return 2;
         case EXTENSIONS:
-           return 3;
+           return 4;
         case REACTION_GLOW:
            return 4;
         case NETWORK:
@@ -739,10 +739,11 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
         indexPath.section == NETWORK) {
         cell = [self switchCellFromTableView:tableView];
         cell.imageView.image = nil;
-        NSArray *titles = @[@"Allow explicit content", @"Use iPhone mic", @"Never stop music"];
+        NSArray *titles = @[@"Allow explicit content", @"Use iPhone mic", @"Never stop music", @"Copy everything"];
         NSArray *details = @[@"Removes the explicit content gate when enabled.",
             @"Records voice and video messages with the iPhone microphone, ignoring AirPods and other headsets.",
-            @"Keeps music playing on the Bluetooth device while recording a message, using the iPhone microphone."];
+            @"Keeps music playing on the Bluetooth device while recording a message, using the iPhone microphone.",
+            @"Adds Copy to the media viewer's menu: copies the original photo, video, GIF or file to the clipboard."];
         if (indexPath.section == REACTION_GLOW) {
             cell.textLabel.text = @"Reaction glow";
             cell.detailTextLabel.text = @"Replaces the reaction pill with a color halo around the icon.";
@@ -1090,6 +1091,7 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
                 case 0: return @"TGExtraAllowExplicitContent";
                 case 1: return TGExtraUseIPhoneMicKey;
                 case 2: return TGExtraNeverStopMusicKey;
+                case 3: return TGExtraCopyEverythingKey;
                 default: return nil;
             }
         case REACTION_GLOW:
