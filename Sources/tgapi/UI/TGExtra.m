@@ -7,9 +7,165 @@
 
 #define TGLoc(key) [TGExtraLocalization localizedStringForKey:(key)]
 
+// Mock message with reactions, drawn the way Telegram lays out a reaction
+// button: icon on the left, count from 36pt. The halo comes from the same
+// code path as the live glow, so the sliders preview the real result.
+@interface TGGlowPreviewView : UIView
+- (void)updateWithSize:(double)size brightness:(double)brightness enabled:(BOOL)enabled;
+@end
+
+@implementation TGGlowPreviewView {
+    CAGradientLayer *_wallpaper;
+    UIView *_bubble;
+    UILabel *_message;
+    NSArray<UIView *> *_pills;
+    NSArray<UIImageView *> *_halos;
+    NSArray<UIImageView *> *_icons;
+    NSArray<UILabel *> *_counts;
+    NSArray<UIImage *> *_emojiImages;
+    NSArray<NSNumber *> *_padFractions;
+    BOOL _enabled;
+}
+
+static const CGFloat kPreviewIconSide = 22.0;
+static const CGFloat kPreviewPillHeight = 30.0;
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.clipsToBounds = YES;
+        self.layer.cornerRadius = 12.0;
+        _wallpaper = [CAGradientLayer layer];
+        _wallpaper.colors = @[(id)[UIColor colorWithRed:0.80 green:0.86 blue:0.96 alpha:1].CGColor,
+                              (id)[UIColor colorWithRed:0.86 green:0.80 blue:0.94 alpha:1].CGColor];
+        _wallpaper.startPoint = CGPointMake(0, 0);
+        _wallpaper.endPoint = CGPointMake(1, 1);
+        [self.layer addSublayer:_wallpaper];
+
+        _bubble = [UIView new];
+        _bubble.backgroundColor = UIColor.whiteColor;
+        _bubble.layer.cornerRadius = 16.0;
+        [self addSubview:_bubble];
+        _message = [UILabel new];
+        _message.text = @"Reaction glow preview";
+        _message.font = [UIFont systemFontOfSize:16];
+        _message.textColor = UIColor.blackColor;
+        [_bubble addSubview:_message];
+
+        NSArray *emojis = @[@"\U0001F44D", @"\u2764\uFE0F", @"\U0001F525", @"\U0001F389"];
+        NSArray *counts = @[@"24", @"8", @"3", @"1"];
+        NSMutableArray *pills = [NSMutableArray array], *halos = [NSMutableArray array];
+        NSMutableArray *icons = [NSMutableArray array], *labels = [NSMutableArray array];
+        NSMutableArray *images = [NSMutableArray array];
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc]
+            initWithSize:CGSizeMake(kPreviewIconSide, kPreviewIconSide)];
+        for (NSUInteger i = 0; i < emojis.count; ++i) {
+            UIImage *image = [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *context) {
+                NSDictionary *attributes = @{NSFontAttributeName: [UIFont systemFontOfSize:kPreviewIconSide * 0.82]};
+                CGSize textSize = [emojis[i] sizeWithAttributes:attributes];
+                [emojis[i] drawAtPoint:CGPointMake((kPreviewIconSide - textSize.width) / 2,
+                    (kPreviewIconSide - textSize.height) / 2) withAttributes:attributes];
+            }];
+            [images addObject:image];
+            UIView *pill = [UIView new];
+            pill.layer.cornerRadius = kPreviewPillHeight / 2;
+            pill.backgroundColor = [UIColor.systemBlueColor colorWithAlphaComponent:0.12];
+            UIImageView *halo = [UIImageView new];
+            UIImageView *icon = [[UIImageView alloc] initWithImage:image];
+            UILabel *label = [UILabel new];
+            label.text = counts[i];
+            label.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
+            label.textColor = UIColor.systemBlueColor;
+            [_bubble addSubview:pill];
+            [_bubble addSubview:halo];
+            [_bubble addSubview:icon];
+            [_bubble addSubview:label];
+            [pills addObject:pill]; [halos addObject:halo];
+            [icons addObject:icon]; [labels addObject:label];
+        }
+        _pills = pills; _halos = halos; _icons = icons; _counts = labels; _emojiImages = images;
+    }
+    return self;
+}
+
+- (void)updateWithSize:(double)size brightness:(double)brightness enabled:(BOOL)enabled {
+    _enabled = enabled;
+    NSMutableArray *pads = [NSMutableArray array];
+    for (NSUInteger i = 0; i < _emojiImages.count; ++i) {
+        double pad = 0;
+        UIImage *halo = enabled ? TGExtraReactionGlowImage(_emojiImages[i], size, brightness, &pad) : nil;
+        _halos[i].image = halo;
+        _halos[i].hidden = !halo;
+        _pills[i].hidden = enabled;
+        [pads addObject:@(pad)];
+    }
+    _padFractions = pads;
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    _wallpaper.frame = self.bounds;
+    CGFloat inset = 10.0, padding = 10.0;
+    _bubble.frame = CGRectMake(inset, inset, self.bounds.size.width - inset * 2,
+                               self.bounds.size.height - inset * 2);
+    _message.frame = CGRectMake(padding + 2, padding, _bubble.bounds.size.width - padding * 2, 22);
+    CGFloat x = padding, y = _bubble.bounds.size.height - padding - kPreviewPillHeight;
+    for (NSUInteger i = 0; i < _icons.count; ++i) {
+        [_counts[i] sizeToFit];
+        CGFloat width = 36.0 + _counts[i].bounds.size.width + 10.0;
+        _pills[i].frame = CGRectMake(x, y, width, kPreviewPillHeight);
+        CGRect iconFrame = CGRectMake(x + 8.0, y + (kPreviewPillHeight - kPreviewIconSide) / 2,
+                                      kPreviewIconSide, kPreviewIconSide);
+        _icons[i].frame = iconFrame;
+        CGFloat pad = kPreviewIconSide * _padFractions[i].doubleValue;
+        _halos[i].frame = CGRectInset(iconFrame, -pad, -pad);
+        _counts[i].frame = CGRectMake(x + 36.0, y + (kPreviewPillHeight - _counts[i].bounds.size.height) / 2,
+                                      _counts[i].bounds.size.width, _counts[i].bounds.size.height);
+        x += width + 6.0;
+    }
+}
+@end
+
+@interface TGGlowSliderCell : UITableViewCell
+@property (nonatomic, strong, readonly) UILabel *nameLabel;
+@property (nonatomic, strong, readonly) UILabel *valueLabel;
+@property (nonatomic, strong, readonly) UISlider *slider;
+@end
+
+@implementation TGGlowSliderCell
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+        _nameLabel = [UILabel new];
+        _valueLabel = [UILabel new];
+        _valueLabel.textColor = UIColor.secondaryLabelColor;
+        _valueLabel.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
+        _slider = [UISlider new];
+        _slider.minimumTrackTintColor = UIColor.systemBlueColor;
+        for (UIView *view in @[_nameLabel, _valueLabel, _slider]) {
+            view.translatesAutoresizingMaskIntoConstraints = NO;
+            [self.contentView addSubview:view];
+        }
+        UILayoutGuide *margins = self.contentView.layoutMarginsGuide;
+        [NSLayoutConstraint activateConstraints:@[
+            [_nameLabel.topAnchor constraintEqualToAnchor:margins.topAnchor],
+            [_nameLabel.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
+            [_valueLabel.firstBaselineAnchor constraintEqualToAnchor:_nameLabel.firstBaselineAnchor],
+            [_valueLabel.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
+            [_slider.topAnchor constraintEqualToAnchor:_nameLabel.bottomAnchor constant:8],
+            [_slider.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
+            [_slider.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
+            [_slider.bottomAnchor constraintEqualToAnchor:margins.bottomAnchor],
+        ]];
+    }
+    return self;
+}
+@end
+
 @interface TGExtra ()
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) NSString *cacheSize;
+@property (nonatomic, strong) TGGlowPreviewView *glowPreview;
 @end
 
 @implementation TGExtra
@@ -22,6 +178,7 @@
 	[self setupApplyButton];
 	self.title = @"Fuckgram";
 	self.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+	self.view.tintColor = [UIColor systemBlueColor];
 
 	[[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(didChangeLanguage)
@@ -34,12 +191,18 @@
                                                object:nil];
 }
 
+- (void)viewWillAppear:(BOOL)animated {
+	[super viewWillAppear:animated];
+	self.navigationController.navigationBar.tintColor = [UIColor systemBlueColor];
+	self.navigationController.view.tintColor = [UIColor systemBlueColor];
+}
+
 - (void)didChangeLanguage {
 	[self.tableView reloadData];
 }
 
 - (void)didChangeFakeLocation {
-	NSIndexSet *section = [NSIndexSet indexSetWithIndex:4];
+	NSIndexSet *section = [NSIndexSet indexSetWithIndex:[self displaySection:FAKE_LOCATION]];
 	[self.tableView reloadSections:section withRowAnimation:UITableViewRowAnimationAutomatic];
 }
 
@@ -88,7 +251,7 @@
 	UIButton *applyChangesButton = [UIButton buttonWithType:UIButtonTypeSystem];
 	UIImage *applyImage = [UIImage systemImageNamed:@"checkmark.square"];
 	applyImage = [applyImage imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-	applyChangesButton.tintColor = [UIColor systemPinkColor];
+	applyChangesButton.tintColor = [UIColor systemBlueColor];
 	[applyChangesButton setImage:applyImage forState:UIControlStateNormal];
 	[applyChangesButton addTarget:self action:@selector(applyChanges) forControlEvents:UIControlEventTouchUpInside];
 	UIBarButtonItem *applyButtonItem = [[UIBarButtonItem alloc] initWithCustomView:applyChangesButton];
@@ -144,14 +307,29 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
     LANGUAGE = 5,
 	CREDITS = 6,
     EXTENSIONS = 7,
+    REACTION_GLOW = 8,
 };
 
+// Fuckgram's own sections are shown first; the TGExtra sections follow in
+// their original order. Everything below works with logical section numbers.
+- (NSInteger)logicalSection:(NSInteger)section {
+	if (section == 0) return REACTION_GLOW;
+	if (section == 1) return EXTENSIONS;
+	return section - 2;
+}
+
+- (NSInteger)displaySection:(NSInteger)section {
+	if (section == REACTION_GLOW) return 0;
+	if (section == EXTENSIONS) return 1;
+	return section + 2;
+}
+
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 8;
+    return 9;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-	switch (section) {
+	switch ([self logicalSection:section]) {
 		case GHOST_MODE:
 		   return 17;
 		case READ_RECEIPT:
@@ -167,6 +345,8 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 		case CREDITS:
 		   return 2;
         case EXTENSIONS:
+           return 3;
+        case REACTION_GLOW:
            return 4;
 		default:
 		   return 0;
@@ -176,7 +356,7 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
 
-	switch (section) {
+	switch ([self logicalSection:section]) {
 		case GHOST_MODE:
 		   return TGLoc(@"GHOST_MODE_SECTION_HEADER");
 		case READ_RECEIPT:
@@ -192,7 +372,9 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 		case CREDITS:
 		   return TGLoc(@"CREDITS_SECTION_HEADER");
         case EXTENSIONS:
-           return @"Fuckgram extensions";
+           return @"Fuckgram";
+        case REACTION_GLOW:
+           return @"Reaction glow";
 		default:
 		   return nil;
 	}
@@ -219,6 +401,12 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
 	UITableViewCell *cell;
+	NSIndexPath *displayPath = indexPath;
+	indexPath = [NSIndexPath indexPathForRow:indexPath.row inSection:[self logicalSection:indexPath.section]];
+
+	if (indexPath.section == REACTION_GLOW && indexPath.row > 0) {
+		return [self glowCellForRow:indexPath.row tableView:tableView];
+	}
 
 	if (indexPath.section == 0) { // GHOST MOODE
 		cell = [self switchCellFromTableView:tableView];
@@ -415,7 +603,7 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 				}
 
 		        dispatch_async(dispatch_get_main_queue(), ^{
-					UITableViewCell *currentCell = [tableView cellForRowAtIndexPath:indexPath];
+					UITableViewCell *currentCell = [tableView cellForRowAtIndexPath:displayPath];
 					if (currentCell == cell) {
 						UILabel *sizeLabel = [[UILabel alloc] init];
 						sizeLabel.text = self.cacheSize;
@@ -519,17 +707,20 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 	}
 
 
-    if (indexPath.section == EXTENSIONS) {
+    if (indexPath.section == EXTENSIONS || indexPath.section == REACTION_GLOW) {
         cell = [self switchCellFromTableView:tableView];
         cell.imageView.image = nil;
-        NSArray *titles = @[@"Reaction glow", @"Allow explicit content", @"Use iPhone mic",
-            @"Never stop music"];
-        NSArray *details = @[@"Adds a color halo around reaction icons.",
-            @"Removes the explicit content gate when enabled.",
+        NSArray *titles = @[@"Allow explicit content", @"Use iPhone mic", @"Never stop music"];
+        NSArray *details = @[@"Removes the explicit content gate when enabled.",
             @"Records voice and video messages with the iPhone microphone, ignoring AirPods and other headsets.",
             @"Keeps music playing on the Bluetooth device while recording a message, using the iPhone microphone."];
-        cell.textLabel.text = titles[indexPath.row];
-        cell.detailTextLabel.text = details[indexPath.row];
+        if (indexPath.section == REACTION_GLOW) {
+            cell.textLabel.text = @"Reaction glow";
+            cell.detailTextLabel.text = @"Replaces the reaction pill with a color halo around the icon.";
+        } else {
+            cell.textLabel.text = titles[indexPath.row];
+            cell.detailTextLabel.text = details[indexPath.row];
+        }
         UISwitch *toggle = (UISwitch *)cell.accessoryView;
         if (![toggle isKindOfClass:[UISwitch class]]) toggle = [[UISwitch alloc] init];
         NSString *key = [self switchKeyForIndexPath:indexPath];
@@ -546,10 +737,82 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
     return cell;
 }
 
+- (UITableViewCell *)glowCellForRow:(NSInteger)row tableView:(UITableView *)tableView {
+	if (row == 1) {
+		UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"glowPreviewCell"];
+		if (!cell) {
+			cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"glowPreviewCell"];
+			cell.selectionStyle = UITableViewCellSelectionStyleNone;
+		}
+		if (!self.glowPreview) {
+			self.glowPreview = [TGGlowPreviewView new];
+			[self updateGlowPreview];
+		}
+		if (self.glowPreview.superview != cell.contentView) {
+			[self.glowPreview removeFromSuperview];
+			self.glowPreview.translatesAutoresizingMaskIntoConstraints = NO;
+			[cell.contentView addSubview:self.glowPreview];
+			UILayoutGuide *margins = cell.contentView.layoutMarginsGuide;
+			[NSLayoutConstraint activateConstraints:@[
+				[self.glowPreview.topAnchor constraintEqualToAnchor:margins.topAnchor],
+				[self.glowPreview.bottomAnchor constraintEqualToAnchor:margins.bottomAnchor],
+				[self.glowPreview.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
+				[self.glowPreview.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
+				[self.glowPreview.heightAnchor constraintEqualToConstant:120],
+			]];
+		}
+		return cell;
+	}
+
+	TGGlowSliderCell *cell = [tableView dequeueReusableCellWithIdentifier:@"glowSliderCell"];
+	if (!cell) cell = [[TGGlowSliderCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"glowSliderCell"];
+	BOOL isSize = row == 2;
+	cell.nameLabel.text = isSize ? @"Glow size" : @"Glow brightness";
+	cell.slider.minimumValue = isSize ? TGExtraReactionGlowSizeMin : TGExtraReactionGlowBrightnessMin;
+	cell.slider.maximumValue = isSize ? TGExtraReactionGlowSizeMax : TGExtraReactionGlowBrightnessMax;
+	cell.slider.value = isSize ? TGExtraReactionGlowSize() : TGExtraReactionGlowBrightness();
+	cell.slider.tag = row;
+	cell.valueLabel.text = [NSString stringWithFormat:@"%.1f\u00D7", cell.slider.value];
+	[cell.slider removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];
+	[cell.slider addTarget:self action:@selector(glowSliderChanged:) forControlEvents:UIControlEventValueChanged];
+	[cell.slider addTarget:self action:@selector(glowSliderFinished:)
+		forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+	return cell;
+}
+
+- (void)updateGlowPreview {
+	[self.glowPreview updateWithSize:TGExtraReactionGlowSize()
+	                      brightness:TGExtraReactionGlowBrightness()
+	                         enabled:TGExtraReactionGlowEnabled()];
+}
+
+- (void)glowSliderChanged:(UISlider *)slider {
+	NSString *key = slider.tag == 2 ? TGExtraReactionGlowSizeKey : TGExtraReactionGlowBrightnessKey;
+	[[NSUserDefaults standardUserDefaults] setDouble:slider.value forKey:key];
+	TGGlowSliderCell *cell = (TGGlowSliderCell *)slider.superview.superview;
+	if ([cell isKindOfClass:TGGlowSliderCell.class]) {
+		cell.valueLabel.text = [NSString stringWithFormat:@"%.1f\u00D7", slider.value];
+	}
+	[self updateGlowPreview];
+}
+
+// Visible reactions are resampled only when the finger lifts, not per tick.
+- (void)glowSliderFinished:(UISlider *)slider {
+	[[NSNotificationCenter defaultCenter] postNotificationName:TGExtraFeaturesChangedNotification
+	                                                    object:TGExtraReactionGlowKey];
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
+	if ([cell.accessoryView isKindOfClass:UISwitch.class]) {
+		((UISwitch *)cell.accessoryView).onTintColor = [UIColor systemBlueColor];
+	}
+}
+
 # pragma mark - UITableViewDelegate
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+	indexPath = [NSIndexPath indexPathForRow:indexPath.row inSection:[self logicalSection:indexPath.section]];
 
 	if (indexPath.section == FILE_FIXER) { // File Picker Fix
 		if (indexPath.row == 1) {
@@ -596,7 +859,10 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 
     if (switchKey) {
         [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:switchKey];
+        [[NSNotificationCenter defaultCenter] postNotificationName:TGExtraFeaturesChangedNotification
+                                                            object:switchKey];
     }
+    if (section == REACTION_GLOW) [self updateGlowPreview];
 }
 
 - (NSString *)switchKeyForIndexPath:(NSIndexPath *)indexPath {
@@ -646,12 +912,13 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
             }
         case EXTENSIONS:
             switch (indexPath.row) {
-                case 0: return TGExtraReactionGlowKey;
-                case 1: return @"TGExtraAllowExplicitContent";
-                case 2: return TGExtraUseIPhoneMicKey;
-                case 3: return TGExtraNeverStopMusicKey;
+                case 0: return @"TGExtraAllowExplicitContent";
+                case 1: return TGExtraUseIPhoneMicKey;
+                case 2: return TGExtraNeverStopMusicKey;
                 default: return nil;
             }
+        case REACTION_GLOW:
+            return indexPath.row == 0 ? TGExtraReactionGlowKey : nil;
         default:
             return nil;
     }
@@ -735,7 +1002,7 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 
         // Reload section or row as needed
         dispatch_async(dispatch_get_main_queue(), ^{
-            NSIndexSet *section = [NSIndexSet indexSetWithIndex:FILE_FIXER];
+            NSIndexSet *section = [NSIndexSet indexSetWithIndex:[self displaySection:FILE_FIXER]];
             [self.tableView reloadSections:section withRowAnimation:UITableViewRowAnimationAutomatic];
         });
     }];
