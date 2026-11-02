@@ -34,6 +34,48 @@ LDID = os.environ.get('FUCKGRAM_LDID', '/root/theos/toolchain/linux/iphone/bin/l
 CORE_NAME = 'FuckgramCore.dylib'
 MAX_SETTINGS_BYTES = 256 * 1024
 MAX_DIAGNOSTICS_BYTES = 8 * 1024 * 1024
+MAX_CHUNK_BYTES = 64 * 1024 * 1024  # Cloudflare caps a request body at 100 MB
+UPLOAD_NAME = re.compile(r'[A-Za-z0-9._-]{1,120}')
+UPLOAD_PAGE = '''<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fuckgram upload</title>
+<style>
+ body{font:17px -apple-system,system-ui,sans-serif;margin:0;padding:24px 16px;background:#f2f2f7;color:#000}
+ .card{background:#fff;border-radius:12px;padding:16px;max-width:520px;margin:0 auto}
+ h1{font-size:22px;margin:0 0 8px} p{color:#6c6c70;margin:0 0 16px}
+ input{width:100%;margin-bottom:16px} button{width:100%;padding:12px;border:0;border-radius:10px;background:#007aff;color:#fff;font-size:17px}
+ button:disabled{background:#a7c7f7} progress{width:100%;height:8px;margin-top:16px} #log{margin-top:12px;white-space:pre-wrap}
+</style></head><body><div class="card">
+<h1>Загрузка IPA</h1>
+<p>Выбери IPA, подписанный твоим подписывальщиком, с вшитым fuckgram.dylib.</p>
+<input type="file" id="file" accept=".ipa,application/octet-stream">
+<button id="go">Загрузить</button>
+<progress id="bar" value="0" max="1"></progress><div id="log"></div>
+</div><script>
+const key = new URLSearchParams(location.search).get('key') || '';
+const chunk = 32 * 1024 * 1024;
+const log = t => document.getElementById('log').textContent = t;
+document.getElementById('go').onclick = async () => {
+  const file = document.getElementById('file').files[0];
+  if (!file) return log('Сначала выбери файл');
+  const button = document.getElementById('go'); button.disabled = true;
+  const name = file.name.replace(/[^A-Za-z0-9._-]/g, '_');
+  const total = Math.ceil(file.size / chunk);
+  try {
+    for (let i = 0; i < total; i++) {
+      log('Кусок ' + (i + 1) + ' из ' + total + '…');
+      const body = file.slice(i * chunk, Math.min(file.size, (i + 1) * chunk));
+      const r = await fetch('/fuckgram/api/v1/upload/' + name + '/' + i + '?total=' + total + '&key=' + encodeURIComponent(key),
+                            {method: 'PUT', body});
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.status);
+      document.getElementById('bar').value = (i + 1) / total;
+      if (j.complete) log('Готово: ' + j.name + ', ' + (j.size / 1e6).toFixed(1) + ' МБ');
+    }
+  } catch (e) { log('Ошибка: ' + e.message); button.disabled = false; }
+};
+</script></body></html>'''
 # Embedded by the core build: "FGCORE-BUILD:<n>;VERSION:<v>;ABI:<n>;"
 BUILD_MARKER = re.compile(rb'FGCORE-BUILD:(\d+);VERSION:([^;\0]{1,32});ABI:(\d+);')
 
@@ -208,6 +250,16 @@ class Handler(BaseHTTPRequestHandler):
         route, query = self.route()
         if route == '/ping':
             return self.reply(200, {'ok': True, 'server_time': now_iso()})
+        if route == '/uploader':
+            if not self.authorized(query):
+                return
+            data = UPLOAD_PAGE.encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            return self.wfile.write(data)
         if route is None:
             return self.reply(404, {'error': 'not found'})
         if not self.authorized(query if route.startswith('/files/') else None):
@@ -234,9 +286,11 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404, {'error': 'not found'})
 
     def do_PUT(self):
-        route, _ = self.route()
+        route, query = self.route()
         if route == '/diagnostics':
             return self.store_diagnostics()
+        if route and route.startswith('/upload/'):
+            return self.store_chunk(route[len('/upload/'):], query)
         if route != '/settings':
             return self.reply(404, {'error': 'not found'})
         if not self.authorized():
@@ -263,6 +317,44 @@ class Handler(BaseHTTPRequestHandler):
             }
             save_json(path('settings.json'), stored)
         self.reply(200, stored)
+
+    # Owner uploads from the browser page at /uploader, in chunks:
+    # PUT /upload/<name>/<index>?total=N&key=..., assembled when all arrived.
+    def store_chunk(self, rest, query):
+        if not self.authorized(query):
+            return
+        parts = rest.split('/')
+        try:
+            name, index, total = parts[0], int(parts[1]), int(query.get('total', ['0'])[0])
+        except (IndexError, ValueError):
+            return self.reply(400, {'error': 'expected /upload/<name>/<index>?total=N'})
+        if len(parts) != 2 or not UPLOAD_NAME.fullmatch(name) or name.startswith('.') or not 0 <= index < total <= 64:
+            return self.reply(400, {'error': 'bad name or chunk index'})
+        length = int(self.headers.get('Content-Length') or 0)
+        if length <= 0 or length > MAX_CHUNK_BYTES:
+            return self.reply(413, {'error': 'chunk too large or empty'})
+        folder = path('uploads', '.' + name + '.parts')
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, '%03d' % index), 'wb') as f:
+            remaining = length
+            while remaining:
+                block = self.rfile.read(min(remaining, 1 << 20))
+                if not block:
+                    return self.reply(400, {'error': 'truncated chunk'})
+                f.write(block)
+                remaining -= len(block)
+        with lock:
+            have = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+            if len(have) < total:
+                return self.reply(200, {'complete': False, 'received': len(have), 'total': total})
+            target = path('uploads', name)
+            with open(target + '.tmp', 'wb') as out:
+                for i in range(total):
+                    with open(os.path.join(folder, '%03d' % i), 'rb') as part:
+                        shutil.copyfileobj(part, out, 1 << 20)
+            os.replace(target + '.tmp', target)
+            shutil.rmtree(folder, ignore_errors=True)
+        self.reply(200, {'complete': True, 'name': name, 'size': os.path.getsize(target)})
 
     # Reports from "Diagnose update loading" in the Network menu.
     def store_diagnostics(self):
