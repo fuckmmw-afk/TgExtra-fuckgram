@@ -32,6 +32,11 @@ void handleMessageReadReceipt(MTRequest *request, NSData *payload);
 void handleStoriesReadReceipt(MTRequest *request, NSData *payload);
 void handleGetSponsoredMessages(MTRequest *request, NSData *payload);
 void handleChannelsReadReceipt(MTRequest *request, NSData *payload);
+
+// Allow explicit content (ExplicitContent.m)
+#define TGExtraAllowExplicitContentKey @"TGExtraAllowExplicitContent"
+BOOL FGAllowExplicitContentEnabled(void);
+NSData *FGPatchExplicitContent(NSData *data, int32_t functionID);
 #ifdef __cplusplus
 }
 #endif

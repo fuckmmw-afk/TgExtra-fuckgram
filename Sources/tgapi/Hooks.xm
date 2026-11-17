@@ -44,20 +44,25 @@
 
 	}
 
+	BOOL rewriteResponse = [[NSUserDefaults standardUserDefaults] boolForKey:@"disableForwardRestriction"];
+	BOOL allowExplicit = FGAllowExplicitContentEnabled();
+
 	id (^hooked_block)(NSData *) = ^id(NSData *inputData) {
-		NSNumber *functionIDNumber = [NSNumber numberWithInt:functionID];
-		NSData *fuck = [TLParser handleResponse:inputData functionID:functionIDNumber];
-		id result;
 		if (!responseParser) return nil;
-		if (fuck) {
-			result = responseParser(fuck);
-		} else {
-			result = responseParser(inputData);
+		NSData *data = inputData;
+		if (allowExplicit) {
+			NSData *patched = FGPatchExplicitContent(data, functionID);
+			if (patched) data = patched;
 		}
-		return result;
+		if (rewriteResponse) {
+			NSNumber *functionIDNumber = [NSNumber numberWithInt:functionID];
+			NSData *fuck = [TLParser handleResponse:data functionID:functionIDNumber];
+			if (fuck) data = fuck;
+		}
+		return responseParser(data);
 	};
 
-	if ([[NSUserDefaults standardUserDefaults] boolForKey:@"disableForwardRestriction"]) {
+	if (rewriteResponse || allowExplicit) {
 		%orig(payload, metadata, shortMetadata, hooked_block);
 	} else {
 		%orig(payload, metadata, shortMetadata, responseParser);

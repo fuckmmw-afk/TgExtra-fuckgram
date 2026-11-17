@@ -740,7 +740,7 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
         cell = [self switchCellFromTableView:tableView];
         cell.imageView.image = nil;
         NSArray *titles = @[@"Allow explicit content", @"Use iPhone mic", @"Never stop music", @"Copy everything"];
-        NSArray *details = @[@"Removes the explicit content gate when enabled.",
+        NSArray *details = @[@"Opens 18+ and restricted channels, bots and media. Reopen the chat or restart Telegram after switching.",
             @"Records voice and video messages with the iPhone microphone, ignoring AirPods and other headsets.",
             @"Keeps music playing on the Bluetooth device while recording a message, using the iPhone microphone.",
             @"Adds Copy to the media viewer's menu: copies the original photo, video, GIF or file to the clipboard."];
