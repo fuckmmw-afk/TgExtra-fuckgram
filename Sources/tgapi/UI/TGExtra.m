@@ -1,3 +1,4 @@
+#import "AudioLogViewController.h"
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import "Icons.h"
@@ -366,7 +367,7 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
 		case CREDITS:
 		   return 2;
         case EXTENSIONS:
-           return 4;
+           return 5;
         case REACTION_GLOW:
            return 4;
         case NETWORK:
@@ -735,6 +736,17 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
 	}
 
 
+    if (indexPath.section == EXTENSIONS && indexPath.row == 4) {
+        cell = [tableView dequeueReusableCellWithIdentifier:@"audioLogCell"];
+        if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"audioLogCell"];
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        cell.textLabel.text = @"Audio log";
+        cell.detailTextLabel.text = @"What the mic and music settings did during the last recordings. Copy it if music still jumps to the earpiece.";
+        cell.textLabel.numberOfLines = 0;
+        cell.detailTextLabel.numberOfLines = 0;
+        return cell;
+    }
+
     if (indexPath.section == EXTENSIONS || indexPath.section == REACTION_GLOW ||
         indexPath.section == NETWORK) {
         cell = [self switchCellFromTableView:tableView];
@@ -999,6 +1011,11 @@ typedef NS_ENUM(NSInteger, NETWORK_ROWS) {
 
 	if (indexPath.section == NETWORK) {
 		[self didSelectNetworkRow:indexPath.row];
+	}
+
+	if (indexPath.section == EXTENSIONS && indexPath.row == 4) {
+		UINavigationController *navVC = [[UINavigationController alloc] initWithRootViewController:[FGAudioLogViewController new]];
+		[self presentViewController:navVC animated:YES completion:nil];
 	}
 
 	if (indexPath.section == LANGUAGE) { // Language
