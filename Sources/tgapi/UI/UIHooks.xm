@@ -169,7 +169,85 @@ void handleThreeFingerLongPress(UILongPressGestureRecognizer *gesture) {
 
 %end
 
+// Telegram 13.5 draws Settings with ProfileScreen.ProfileInfoRowView (a plain
+// UIView) instead of PeerInfoScreenItemNode; its accessibility label is the
+// row title. Long press on "Ask a Question" there opens the menu too.
+static const void *TGExtraRowGestureKey = &TGExtraRowGestureKey;
+static IMP origRowSetAccessibilityLabel;
+static IMP origRowDidMoveToWindow;
+
+@interface TGExtraRowLongPressTarget : NSObject
+@end
+
+@implementation TGExtraRowLongPressTarget
+- (void)longPress:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state == UIGestureRecognizerStateBegan) showUI();
+}
+@end
+
+static TGExtraRowLongPressTarget *rowLongPressTarget;
+
+static BOOL TGIsSupportRowLabel(NSString *label) {
+    if (!label.length) return NO;
+    NSString *localized = [TGLocalizationShared get:@"Settings.Support"];
+    if ([localized isEqualToString:@"Settings.Support"]) localized = nil;
+    return TGMenuLabelMatches(label, @[localized ?: @"", @"Ask a Question", @"Ask a question",
+                                       @"Задать вопрос", @"Telegram Features"]);
+}
+
+static void TGUpdateRowGesture(UIView *row) {
+    UILongPressGestureRecognizer *gesture = objc_getAssociatedObject(row, TGExtraRowGestureKey);
+    BOOL isSupport = TGIsSupportRowLabel(row.accessibilityLabel);
+    if (isSupport && !gesture) {
+        if (!rowLongPressTarget) rowLongPressTarget = [TGExtraRowLongPressTarget new];
+        gesture = [[UILongPressGestureRecognizer alloc] initWithTarget:rowLongPressTarget action:@selector(longPress:)];
+        gesture.minimumPressDuration = 0.5;
+        objc_setAssociatedObject(row, TGExtraRowGestureKey, gesture, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [row addGestureRecognizer:gesture];
+        customLog(@"Fuckgram support long press attached (ProfileInfoRowView) label=%@", row.accessibilityLabel);
+    } else if (!isSupport && gesture) {
+        // Rows are reused for other titles.
+        [row removeGestureRecognizer:gesture];
+        objc_setAssociatedObject(row, TGExtraRowGestureKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+static void TGRowSetAccessibilityLabel(UIView *self, SEL _cmd, NSString *label) {
+    ((void (*)(id, SEL, NSString *))origRowSetAccessibilityLabel)(self, _cmd, label);
+    TGUpdateRowGesture(self);
+}
+
+static void TGRowDidMoveToWindow(UIView *self, SEL _cmd) {
+    ((void (*)(id, SEL))origRowDidMoveToWindow)(self, _cmd);
+    if (self.window) TGUpdateRowGesture(self);
+}
+
+static BOOL TGOverride(Class cls, SEL selector, IMP replacement, IMP *original) {
+    Method method = class_getInstanceMethod(cls, selector);
+    if (!method) return NO;
+    *original = method_getImplementation(method);
+    // Adds an override on the subclass when the method is inherited.
+    if (!class_addMethod(cls, selector, replacement, method_getTypeEncoding(method))) {
+        *original = method_setImplementation(method, replacement);
+    }
+    return YES;
+}
+
+static void TGInstallProfileRowHook(void) {
+    static BOOL installed;
+    if (installed) return;
+    Class rowClass = objc_getClass("ProfileScreen.ProfileInfoRowView");
+    if (!rowClass) return;
+    installed = YES;
+    BOOL label = TGOverride(rowClass, @selector(setAccessibilityLabel:), (IMP)TGRowSetAccessibilityLabel,
+                            &origRowSetAccessibilityLabel);
+    BOOL window = TGOverride(rowClass, @selector(didMoveToWindow), (IMP)TGRowDidMoveToWindow,
+                             &origRowDidMoveToWindow);
+    customLog(@"Fuckgram ProfileInfoRowView hooks label=%d window=%d", label, window);
+}
+
 static void TGInstallMenuHooks(void) {
+	TGInstallProfileRowHook();
 	Class tabClass = objc_getClass("TabBarUI.TabBarNode");
 	Class supportClass = objc_getClass("PeerInfoScreen.PeerInfoScreenItemNode");
 	if (!tabClass || !supportClass) {
