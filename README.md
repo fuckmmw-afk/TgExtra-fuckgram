@@ -1,7 +1,20 @@
-# Fuckgram
+<h1 align="center">Fuckgram</h1>
+<p align="center">Твик для Telegram на iOS, основан на TGExtra.</p>
 
-Telegram iOS tweak based on the original project implementation. The original settings and handlers remain available: Ghost mode, read and story receipts, sponsored messages, protected content, file picker repair, fake location, language selection and cache controls.
+## Что умеет
 
-The Fuckgram extensions section adds reaction icon glow and an explicit-content gate switch.
+**Из TGExtra:** режим призрака, управление отметками о прочтении и просмотре историй, скрытие рекламы, работа с защищённым контентом, исправление выбора файлов, подмена геопозиции, выбор языка, управление кэшем.
 
-The Theos project builds a universal arm64/arm64e dylib. Runtime verification must be performed on the target Telegram installation.
+**Добавлено в Fuckgram:**
+
+- свечение иконок реакций;
+- показ контента с ограничениями;
+- «Копировать всё» в меню просмотра медиа;
+- музыка в наушниках не прерывается (Never stop music);
+- синхронизация настроек через свой сервер, см. [`Server/`](Server/README.md).
+
+## Сборка
+
+GitHub Actions или локально через [Theos](https://theos.dev). Получается универсальный dylib для arm64 и arm64e, его нужно добавить в IPA при подписи.
+
+Проект не связан с Telegram.
