@@ -26,6 +26,7 @@ static const NSUInteger kOptDuckOthers = 0x2;
 static const NSUInteger kOptAllowBluetoothHFP = 0x4;
 static const NSUInteger kOptInterruptSpoken = 0x10;
 static const NSUInteger kOptAllowBluetoothA2DP = 0x20;
+static const NSUInteger kOptAllowAirPlay = 0x40;
 static const NSUInteger kPortOverrideSpeaker = 0x73706b72; // 'spkr'
 
 typedef BOOL (*SetCategory_t)(id, SEL, NSString *, NSError **);
@@ -54,7 +55,7 @@ static SetMode_t orig_setMode;
 // AVFoundation may forward one setter into another; only the outer call is rewritten.
 static __thread int sDepth;
 
-// Headphones (Bluetooth, wired, USB) are connected: set when a route shows them,
+// Headphones or a speaker (Bluetooth, wired, USB, AirPlay, CarPlay) are connected: set when a route shows them,
 // cleared only when the system reports the device gone.
 static volatile BOOL sExternalOutputConnected;
 
@@ -148,7 +149,9 @@ static BOOL FGAppliesTo(NSString *category, NSString *mode) {
 
 static NSUInteger FGFixOptions(NSUInteger options) {
     options &= ~kOptAllowBluetoothHFP;
-    options |= kOptAllowBluetoothA2DP;
+    // Without AllowAirPlay PlayAndRecord can't use an AirPlay speaker, and the
+    // route falls back to the receiver.
+    options |= kOptAllowBluetoothA2DP | kOptAllowAirPlay;
     if (FGNeverStopMusic()) {
         options |= kOptMixWithOthers;
         options &= ~(kOptDuckOthers | kOptInterruptSpoken);
@@ -161,7 +164,9 @@ static BOOL FGIsExternalOutput(NSString *type) {
            [type isEqualToString:AVAudioSessionPortBluetoothLE] ||
            [type isEqualToString:AVAudioSessionPortBluetoothHFP] ||
            [type isEqualToString:AVAudioSessionPortHeadphones] ||
-           [type isEqualToString:AVAudioSessionPortUSBAudio];
+           [type isEqualToString:AVAudioSessionPortUSBAudio] ||
+           [type isEqualToString:AVAudioSessionPortAirPlay] ||
+           [type isEqualToString:AVAudioSessionPortCarAudio];
 }
 
 static BOOL FGRouteHasExternalOutput(AVAudioSessionRouteDescription *route) {
@@ -247,7 +252,9 @@ static void FGRouteChanged(NSNotification *note) {
     AVAudioSession *s = AVAudioSession.sharedInstance;
     NSUInteger reason = [note.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
     AVAudioSessionRouteDescription *previous = note.userInfo[AVAudioSessionRouteChangePreviousRouteKey];
-    if (FGRouteHasExternalOutput(s.currentRoute)) {
+    if (FGRouteHasExternalOutput(s.currentRoute) ||
+        (reason != AVAudioSessionRouteChangeReasonOldDeviceUnavailable && FGRouteHasExternalOutput(previous))) {
+        // A category change that moves the sound off the device doesn't mean it left.
         sExternalOutputConnected = YES;
     } else if (reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable && FGRouteHasExternalOutput(previous)) {
         sExternalOutputConnected = NO;
